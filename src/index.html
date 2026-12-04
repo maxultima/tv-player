@@ -51,8 +51,11 @@
   .wbtn.help { width:26px; border-radius:50%; font-weight:800; }
   #srcToggle { font-size:15px; }
   /* Sbaleno: jen ikony vedle sebe (vybrany ma cerveny ramecek), zadna tlacitka = zadne omylne odhlaseni. */
+  body.srcCollapsed #sources { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; }
+  body.srcCollapsed #sources .srcCard { padding:6px; }
+  body.srcCollapsed #sources .srcLogo { height:46px; }
   body.srcCollapsed #sources .srcBtns { display:none; }
-  body.srcCollapsed #genCfg, body.srcCollapsed #recCfg { display:none; }
+  body.srcCollapsed #genCfg, body.srcCollapsed #popupCfg, body.srcCollapsed #recCfg { display:none; }
   .cfgGroup { margin:6px 14px 2px; padding:8px 10px; background:#0b0e1466; border:1px solid var(--line);
     border-radius:10px; display:flex; flex-direction:column; gap:6px; font-size:11px; color:var(--dim); }
   .cfgHead { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1px;
@@ -60,6 +63,16 @@
   #autostartRow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); cursor:pointer; user-select:none; }
   #autostartRow:hover { color:var(--text); }
   #autostartChk { accent-color:var(--acc); width:14px; height:14px; cursor:pointer; }
+  .pmGrid { display:grid; grid-template-columns:1fr 1fr; gap:5px 10px; }
+  .pmOpt { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); cursor:pointer; user-select:none; min-width:0; }
+  .pmOpt:hover { color:var(--text); }
+  .pmOpt input[type=checkbox] { accent-color:var(--acc); width:14px; height:14px; flex:none; cursor:pointer; }
+  .pmOpt input[type=checkbox]:checked ~ span { color:var(--text); }
+  .pmIco { width:18px; height:13px; flex:none; color:var(--dim); }
+  .pmOpt:hover .pmIco { color:var(--text); }
+  .pmOpt .pmHi { fill:currentColor; opacity:.55; transition:fill .15s, opacity .15s; }
+  .pmOpt input[type=checkbox]:checked + .pmIco .pmHi { fill:var(--acc); opacity:1; }
+  .pmOpt span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cfgGroup .rcRow { display:flex; align-items:center; gap:6px; }
   .cfgGroup .rcRow.top { align-items:flex-start; }
   .cfgGroup .rcRow.top label { padding-top:5px; }
@@ -160,7 +173,7 @@
   .resizer { position:absolute; top:0; bottom:0; width:8px; z-index:60; cursor:ew-resize; touch-action:none; }
   #resR { left:0; } #resL { right:0; }
   .resizer:hover, .resizer.drag { background:#e11d4888; }
-  #sources { display:flex; flex-direction:row; gap:8px; padding:12px 14px 4px; }
+  #sources { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; padding:12px 14px 4px; }
   #actLogWrap { padding:0 14px; flex:1 1 auto; min-height:70px; display:flex; }
   #actLog { flex:1; min-height:0; overflow-y:auto; background:#00000066; border:1px solid var(--line);
     border-radius:10px; padding:6px 8px; font-family:Consolas,monospace; font-size:10px; line-height:1.6;
@@ -214,12 +227,16 @@
     font-weight:800; font-size:16px; color:#fff; overflow:hidden; }
   .ava img { width:100%; height:100%; object-fit:cover; }
   .pname { font-size:12px; }
+  .pairCodeBox { display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:#0b0e14; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0 8px; }
+  .pairCodeVal { font-family:Consolas,monospace; font-size:26px; font-weight:800; letter-spacing:5px; color:#fff; user-select:all; }
+  .pairStatus { font-size:12px; color:var(--dim); margin:0 0 12px; min-height:18px; }
   #authState { font-size:11px; color:var(--dim); padding:0 2px; }
   .srcCard { border:1px solid var(--line); background:var(--panel2); border-radius:12px;
     padding:10px; display:flex; flex-direction:column; gap:10px; cursor:pointer; }
   .srcCard.active { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) inset; }
   .srcTop { display:flex; flex-direction:column; gap:8px; align-items:stretch; }
-  .srcLogo { width:100%; height:64px; border-radius:10px; display:flex;
+  .srcLogo { width:100%; height:54px; border-radius:10px; display:flex;
     align-items:center; justify-content:center; overflow:hidden; padding:3px 6px; }
   .srcLogo.plain { background:transparent; border:none; }
   .srcLogo img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
@@ -292,6 +309,13 @@
   .lock { font-size:13px; }
   .star { color:#555; font-size:15px; cursor:pointer; }
   .star.on { color:#fbbf24; }
+  .stFltPin { flex:none; width:26px; height:26px; border-radius:7px; border:1px solid transparent;
+    background:transparent; color:var(--dim); display:flex; align-items:center; justify-content:center;
+    cursor:pointer; opacity:.32; transition:opacity .15s, color .15s, background .15s, border-color .15s; }
+  .stRow:hover .stFltPin { opacity:.75; }
+  .stFltPin:hover { opacity:1 !important; color:var(--text); background:#0b0e1488; border-color:var(--line); }
+  .stFltPin.on { opacity:1; color:#fff; background:var(--acc); border-color:var(--acc); }
+  .stFltPin svg { width:14px; height:14px; display:block; }
   .stNow { font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .progRow { display:flex; align-items:center; gap:6px; margin-top:4px; }
   .progRow .bar { flex:1; margin-top:0; }
@@ -471,7 +495,10 @@
   #nbSeekPop.timeOnly #nbSeekTab { position:static; transform:none; margin:0;
     border:1px solid var(--line); border-radius:8px; padding:3px 9px; font-size:12px; }
   #nbSeekImg { width:160px; height:90px; border-radius:6px; display:block; background:#0b0e14; object-fit:cover; }
-  #nbSeekPop.timeOnly #nbSeekImg { display:none; }
+  #nbSeekTile { width:160px; height:90px; border-radius:6px; display:none; background-color:#0b0e14; background-repeat:no-repeat; }
+  #nbSeekPop.tileMode #nbSeekImg { display:none; }
+  #nbSeekPop.tileMode #nbSeekTile { display:block; }
+  #nbSeekPop.timeOnly #nbSeekImg, #nbSeekPop.timeOnly #nbSeekTile { display:none; }
   #nbStation { font-weight:700; color:var(--text); flex:none; }
   #nbSrc { flex:none; }
   #nbTime { font-variant-numeric:tabular-nums; flex:none; }
@@ -529,6 +556,9 @@
   body.topOpen #panelT { transform:translate(-50%, 0); }
   .ptHead { display:flex; align-items:center; gap:8px; padding-bottom:8px; border-bottom:1px solid #2a335066; }
   .ptTitle { font-size:13px; font-weight:700; display:flex; align-items:center; gap:6px; white-space:nowrap; }
+  #ptPinBadge { display:none; font-size:10px; font-weight:600; color:#fff; background:var(--acc);
+    border-radius:99px; padding:2px 8px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #ptPinBadge.on { display:inline-block; }
   .ptProfCtr { display:flex; align-items:center; gap:6px; margin:0 auto; }
   .ptRightCtr { display:flex; align-items:center; gap:6px; }
   .ptPill { background:var(--panel2); border:1px solid var(--line); color:var(--dim);
@@ -632,6 +662,21 @@
           <button class="btn" id="btnCloseLogin2">Zrušit</button>
         </div>
       </div>
+      <div id="loginStepCode" style="display:none">
+        <h2 id="pairTitle">Spárování zařízení – SWEET.TV</h2>
+        <p id="pairSub">Otevři odkaz v prohlížeči (nebo zadej kód na sweet.tv → Přidat zařízení). Po potvrzení se aplikace přihlásí sama.</p>
+        <div class="alert" id="pairErr"><span class="ico">!</span><span id="pairErrText"></span></div>
+        <div class="pairCodeBox">
+          <span class="pairCodeVal" id="pairCodeVal">······</span>
+          <button class="btn" id="btnCopyPairCode" style="flex:none;padding:6px 12px">Kopírovat</button>
+        </div>
+        <div class="pairStatus" id="pairStatus">Čekám na potvrzení na sweet.tv…</div>
+        <div class="lrow">
+          <button class="btn primary" id="btnOpenPairWeb">Otevřít sweet.tv</button>
+          <button class="btn" id="btnNewPairCode">Nový kód</button>
+          <button class="btn" id="btnCloseLogin3">Zrušit</button>
+        </div>
+      </div>
     </div>
   </div>
   <aside id="panelR">
@@ -693,6 +738,31 @@
         </select>
       </div>
       <label id="autostartRow" title="Automatically launch the app after signing in to Windows"><input type="checkbox" id="autostartChk"><span>Launch at startup</span></label>
+    </div>
+    <div id="popupCfg" class="cfgGroup">
+      <div class="cfgHead">🖱 Panels on mouse move</div>
+      <div class="pmGrid">
+        <label class="pmOpt" id="pmTopRow" title="Show top video filters panel when moving mouse over the stream">
+          <input type="checkbox" id="pmTop">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="3.5" y="2.2" width="11" height="2.4" rx=".8"/></svg>
+          <span>Top (filters)</span>
+        </label>
+        <label class="pmOpt" id="pmBottomRow" title="Show bottom current program bar when moving mouse over the stream">
+          <input type="checkbox" id="pmBottom">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="3.5" y="8.4" width="11" height="2.4" rx=".8"/></svg>
+          <span>Bottom (program)</span>
+        </label>
+        <label class="pmOpt" id="pmLeftRow" title="Show left EPG panel when moving mouse over the stream">
+          <input type="checkbox" id="pmLeft">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="2.2" y="2.2" width="3.2" height="8.6" rx=".8"/></svg>
+          <span>Left (EPG)</span>
+        </label>
+        <label class="pmOpt" id="pmRightRow" title="Show right stations &amp; settings panel when moving mouse over the stream">
+          <input type="checkbox" id="pmRight">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="12.6" y="2.2" width="3.2" height="8.6" rx=".8"/></svg>
+          <span>Right (stations)</span>
+        </label>
+      </div>
     </div>
     <div id="recCfg" class="cfgGroup">
       <div class="cfgHead"><span style="color:var(--acc)">⏺</span> Nahrávání</div>
@@ -784,6 +854,7 @@
   <aside id="panelT">
     <div class="ptHead">
       <div class="ptTitle">✨ Video Filters</div>
+      <span id="ptPinBadge"></span>
       <div class="ptProfCtr">
         <select id="ptProfSel"></select>
         <button class="ptPill" id="ptProfSave" title="Save profile">💾</button>
@@ -875,7 +946,7 @@
       <div id="nbDesc"></div>
     </div>
   </aside>
-  <div id="nbSeekPop" class="timeOnly"><div id="nbSeekTab">--:--:--</div><img id="nbSeekImg" alt=""></div>
+  <div id="nbSeekPop" class="timeOnly"><div id="nbSeekTab">--:--:--</div><img id="nbSeekImg" alt=""><div id="nbSeekTile"></div></div>
 
   <div class="protoModal" id="recCollisionModal">
     <div class="protoModalCard">

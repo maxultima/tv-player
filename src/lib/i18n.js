@@ -6,6 +6,15 @@ const DICT = {
     langLabel: 'Language:',
     autostart: 'Launch at startup',
     autostartTitle: 'Automatically launch the app after signing in to Windows',
+    cfgPopupHead: '🖱 Panels on mouse move',
+    pmTop: 'Top (filters)',
+    pmTopTitle: 'Show top video filters panel when moving mouse over the stream',
+    pmBottom: 'Bottom (program)',
+    pmBottomTitle: 'Show bottom current program bar when moving mouse over the stream',
+    pmLeft: 'Left (EPG)',
+    pmLeftTitle: 'Show left EPG panel when moving mouse over the stream',
+    pmRight: 'Right (stations)',
+    pmRightTitle: 'Show right stations & settings panel when moving mouse over the stream',
     cfgRecHead: 'Recording',
     recFormat: 'Format:',
     recFormatTs: 'TS (original, no transcoding)',
@@ -69,6 +78,8 @@ const DICT = {
     fltUp: 'Upscaling (GPU shader):',
     fltAuto: 'Auto bright/contrast:',
     fltEyeTitle: 'Toggle all filters on/off (before/after)',
+    fltPinTip: 'Pin current video filter to this station',
+    fltUnpinTip: 'Pinned custom filter active — click to unpin and use default',
     profSelect: '— select profile —',
     profBuiltIn: 'Presets',
     profCustom: 'Custom profiles',
@@ -141,6 +152,16 @@ const DICT = {
     // Login modal
     loginTitle: 'Sign in',
     loginSub: 'Credentials are stored encrypted locally on this device.',
+    sweetCredsText: 'Enter your SWEET.TV e-mail / phone and password <b>once</b>. Credentials are stored encrypted in the vault.',
+    sweetCredsSaved: 'SWEET.TV credentials saved to the encrypted vault.',
+    pairTitle: 'Pair device',
+    pairSub: 'Open the link in your browser (or enter the code in SWEET.TV → Add device). Once confirmed, the app signs in automatically.',
+    pairWaiting: 'Waiting for confirmation on sweet.tv…',
+    pairOpenWeb: 'Open sweet.tv',
+    pairCopy: 'Copy',
+    pairCopied: 'Copied',
+    pairNewCode: 'New code',
+    pairExpired: 'Code expired — click New code.',
     loginUser: 'E-mail / login',
     loginPass: 'Password',
     whoWatches: 'Who is watching?',
@@ -166,6 +187,15 @@ const DICT = {
     langLabel: 'Jazyk:',
     autostart: 'Spustit při startu',
     autostartTitle: 'Automaticky spustit aplikaci po přihlášení do Windows',
+    cfgPopupHead: '🖱 Panely při pohybu myší',
+    pmTop: 'Horní (filtry)',
+    pmTopTitle: 'Zobrazit horní panel obrazových filtrů při pohybu myší nad streamem',
+    pmBottom: 'Dolní (pořad)',
+    pmBottomTitle: 'Zobrazit dolní lištu běžícího pořadu při pohybu myší nad streamem',
+    pmLeft: 'Levý (EPG)',
+    pmLeftTitle: 'Zobrazit levý panel programu (EPG) při pohybu myší nad streamem',
+    pmRight: 'Pravý (stanice)',
+    pmRightTitle: 'Zobrazit pravý panel stanic a nastavení při pohybu myší nad streamem',
     cfgRecHead: 'Nahrávání',
     recFormat: 'Formát:',
     recFormatTs: 'TS (originál, bez překódování)',
@@ -228,6 +258,8 @@ const DICT = {
     fltUp: 'Upscaling (GPU shader):',
     fltAuto: 'Auto jas/kontrast:',
     fltEyeTitle: 'Vypnout / zapnout všechny filtry (porovnání)',
+    fltPinTip: 'Připnout aktuální obrazový filtr k této stanici',
+    fltUnpinTip: 'Připnutý vlastní filtr — kliknutím odepneš (použije se výchozí)',
     profSelect: '— vybrat profil —',
     profBuiltIn: 'Předvolby',
     profCustom: 'Vlastní profily',
@@ -296,6 +328,16 @@ const DICT = {
     netProbing: 'Pokus č. {n} · ověřuji síť…',
     loginTitle: 'Přihlášení',
     loginSub: 'Údaje se uloží šifrovaně jen lokálně v tomto počítači.',
+    sweetCredsText: 'Zadej e-mail / telefon a heslo pro SWEET.TV <b>jednou</b>. Údaje se bezpečně uloží do trezoru.',
+    sweetCredsSaved: 'Přihlašovací údaje pro SWEET.TV byly uloženy do šifrovaného trezoru.',
+    pairTitle: 'Spárování zařízení',
+    pairSub: 'Otevři odkaz v prohlížeči (nebo zadej kód na sweet.tv → Přidat zařízení). Po potvrzení se aplikace přihlásí sama.',
+    pairWaiting: 'Čekám na potvrzení na sweet.tv…',
+    pairOpenWeb: 'Otevřít sweet.tv',
+    pairCopy: 'Kopírovat',
+    pairCopied: 'Zkopírováno',
+    pairNewCode: 'Nový kód',
+    pairExpired: 'Platnost kódu vypršela — klikni na Nový kód.',
     loginUser: 'E-mail / login',
     loginPass: 'Heslo',
     whoWatches: 'Kdo sleduje?',
@@ -352,6 +394,15 @@ export function applyI18n() {
   setText('#langRow label', 'langLabel');
   setText('#autostartRow span', 'autostart');
   setTitle('#autostartRow', 'autostartTitle');
+  setText('#popupCfg .cfgHead', 'cfgPopupHead');
+  setText('#pmTopRow span', 'pmTop');
+  setTitle('#pmTopRow', 'pmTopTitle');
+  setText('#pmBottomRow span', 'pmBottom');
+  setTitle('#pmBottomRow', 'pmBottomTitle');
+  setText('#pmLeftRow span', 'pmLeft');
+  setTitle('#pmLeftRow', 'pmLeftTitle');
+  setText('#pmRightRow span', 'pmRight');
+  setTitle('#pmRightRow', 'pmRightTitle');
   setTitle('#streamRate', 'streamRateTitle');
   const langSel = document.getElementById('langSel');
   if (langSel) langSel.value = curLang;

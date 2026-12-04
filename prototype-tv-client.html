@@ -42,13 +42,15 @@
     transform:translateX(102%); transition:transform .25s ease; display:flex; flex-direction:column; }
   body.rightOpen #panelR { transform:none; }
   .secLabel { font-size:11px; text-transform:uppercase; letter-spacing:1.5px; color:var(--dim); padding:10px 14px 6px; }
-  #sources { display:flex; flex-direction:row; gap:8px; padding:12px 14px 4px; }
+  #sources { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; padding:12px 14px 4px; }
   #srcToggle { font-size:15px; }
-  .srcCard { flex:1 1 0; min-width:0; }
+  .srcCard { min-width:0; }
   /* Sbaleno: jen ikony vedle sebe (vybrany ma cerveny ramecek), zadna tlacitka = zadne omylne odhlaseni. */
+  body.srcCollapsed #sources { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; }
   body.srcCollapsed #sources .srcBtns { display:none; }
-  body.srcCollapsed #sources .srcCard { padding:10px; }
-  body.srcCollapsed #genCfg, body.srcCollapsed #recCfg { display:none; }
+  body.srcCollapsed #sources .srcCard { padding:6px; }
+  body.srcCollapsed #sources .srcLogo { height:46px; }
+  body.srcCollapsed #genCfg, body.srcCollapsed #popupCfg, body.srcCollapsed #recCfg { display:none; }
   .cfgGroup { margin:6px 14px 2px; padding:8px 10px; background:#0b0e1466; border:1px solid var(--line);
     border-radius:10px; display:flex; flex-direction:column; gap:6px; font-size:11px; color:var(--dim); }
   .cfgHead { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1px;
@@ -56,6 +58,16 @@
   #autostartRow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); cursor:pointer; user-select:none; }
   #autostartRow:hover { color:var(--text); }
   #autostartChk { accent-color:var(--acc); width:14px; height:14px; cursor:pointer; }
+  .pmGrid { display:grid; grid-template-columns:1fr 1fr; gap:5px 10px; }
+  .pmOpt { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); cursor:pointer; user-select:none; min-width:0; }
+  .pmOpt:hover { color:var(--text); }
+  .pmOpt input[type=checkbox] { accent-color:var(--acc); width:14px; height:14px; flex:none; cursor:pointer; }
+  .pmOpt input[type=checkbox]:checked ~ span { color:var(--text); }
+  .pmIco { width:18px; height:13px; flex:none; color:var(--dim); }
+  .pmOpt:hover .pmIco { color:var(--text); }
+  .pmOpt .pmHi { fill:currentColor; opacity:.55; transition:fill .15s, opacity .15s; }
+  .pmOpt input[type=checkbox]:checked + .pmIco .pmHi { fill:var(--acc); opacity:1; }
+  .pmOpt span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   /* ---------- recording settings (grouped card inside collapsible sources section) ---------- */
   .cfgGroup .rcRow { display:flex; align-items:center; gap:6px; }
   .cfgGroup .rcRow.top { align-items:flex-start; }
@@ -206,7 +218,7 @@
     padding:10px; display:flex; flex-direction:column; gap:10px; cursor:pointer; }
   .srcCard.active { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) inset; }
   .srcTop { display:flex; flex-direction:column; gap:8px; align-items:stretch; }
-  .srcLogo { width:100%; height:64px; border-radius:10px; display:flex;
+  .srcLogo { width:100%; height:54px; border-radius:10px; display:flex;
     align-items:center; justify-content:center; overflow:hidden; padding:3px 6px; }
   .srcLogo.red, .srcLogo.dark { background:transparent; border:none; }
   .srcLogo img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
@@ -247,6 +259,10 @@
   .ava { width:44px; height:44px; border-radius:50%; display:flex; align-items:center; justify-content:center;
     font-weight:800; font-size:16px; color:#fff; }
   .pname { font-size:12px; }
+  .pairCodeBox { display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:#0b0e14; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0 8px; }
+  .pairCodeVal { font-family:Consolas,monospace; font-size:26px; font-weight:800; letter-spacing:5px; color:#fff; user-select:all; }
+  .pairStatus { font-size:12px; color:var(--dim); margin:0 0 12px; min-height:18px; }
   #noise { position:absolute; inset:0; width:100%; height:100%; }
   /* hum bar: svetly pas putujici zdola nahoru jako pri ladeni CRT */
   #humbar { position:absolute; left:0; right:0; height:110px; z-index:1; pointer-events:none;
@@ -381,6 +397,16 @@
   .lock { font-size:13px; }
   .star { color:#555; font-size:15px; cursor:pointer; }
   .star.on { color:#fbbf24; }
+  .stFltPin { flex:none; width:26px; height:26px; border-radius:7px; border:1px solid transparent;
+    background:transparent; color:var(--dim); display:flex; align-items:center; justify-content:center;
+    cursor:pointer; opacity:.32; transition:opacity .15s, color .15s, background .15s, border-color .15s; }
+  .stRow:hover .stFltPin { opacity:.75; }
+  .stFltPin:hover { opacity:1 !important; color:var(--text); background:#0b0e1488; border-color:var(--line); }
+  .stFltPin.on { opacity:1; color:#fff; background:var(--acc); border-color:var(--acc); }
+  .stFltPin svg { width:14px; height:14px; display:block; }
+  #ptPinBadge { display:none; font-size:10px; font-weight:600; color:#fff; background:var(--acc);
+    border-radius:99px; padding:2px 8px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #ptPinBadge.on { display:inline-block; }
   .stNow { font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bar { height:5px; background:#00000077; border-radius:99px; margin-top:5px; overflow:hidden; }
   .progRow { display:flex; align-items:center; gap:6px; margin-top:4px; }
@@ -663,6 +689,31 @@
       </div>
       <label id="autostartRow" title="Automaticky spustit aplikaci po přihlášení do Windows"><input type="checkbox" id="autostartChk"><span>Spustit při startu</span></label>
     </div>
+    <div id="popupCfg" class="cfgGroup">
+      <div class="cfgHead">🖱 Panely při pohybu myší</div>
+      <div class="pmGrid">
+        <label class="pmOpt" id="pmTopRow" title="Zobrazit horní panel obrazových filtrů při pohybu myší nad streamem">
+          <input type="checkbox" id="pmTop">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="3.5" y="2.2" width="11" height="2.4" rx=".8"/></svg>
+          <span>Horní (filtry)</span>
+        </label>
+        <label class="pmOpt" id="pmBottomRow" title="Zobrazit dolní lištu běžícího pořadu při pohybu myší nad streamem">
+          <input type="checkbox" id="pmBottom">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="3.5" y="8.4" width="11" height="2.4" rx=".8"/></svg>
+          <span>Dolní (pořad)</span>
+        </label>
+        <label class="pmOpt" id="pmLeftRow" title="Zobrazit levý panel programu (EPG) při pohybu myší nad streamem">
+          <input type="checkbox" id="pmLeft">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="2.2" y="2.2" width="3.2" height="8.6" rx=".8"/></svg>
+          <span>Levý (EPG)</span>
+        </label>
+        <label class="pmOpt" id="pmRightRow" title="Zobrazit pravý panel stanic a nastavení při pohybu myší nad streamem">
+          <input type="checkbox" id="pmRight">
+          <svg class="pmIco" viewBox="0 0 18 13" aria-hidden="true"><rect x="1" y="1" width="16" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".65"/><rect class="pmHi" x="12.6" y="2.2" width="3.2" height="8.6" rx=".8"/></svg>
+          <span>Pravý (stanice)</span>
+        </label>
+      </div>
+    </div>
     <div id="recCfg" class="cfgGroup">
       <div class="cfgHead"><span style="color:var(--acc)">⏺</span> Nahrávání</div>
       <div class="rcRow">
@@ -722,6 +773,19 @@
           <div class="lrow">
             <button class="btn" id="btnBackToCreds">Zpět</button>
             <button class="btn" id="btnCloseLogin2">Zrušit</button>
+          </div>
+        </div>
+        <div id="loginStepCode" style="display:none">
+          <h2>Spárování zařízení – SWEET.TV (demo)</h2>
+          <p>Otevři odkaz v prohlížeči (nebo zadej kód na sweet.tv → Přidat zařízení). Po potvrzení se aplikace přihlásí sama.</p>
+          <div class="pairCodeBox">
+            <span class="pairCodeVal" id="pairCodeVal">DEMO42</span>
+            <button class="btn" id="btnCopyPairCode" style="flex:none;padding:6px 12px">Kopírovat</button>
+          </div>
+          <div class="pairStatus">Čekám na potvrzení na sweet.tv… (demo: klikni na Otevřít sweet.tv)</div>
+          <div class="lrow">
+            <button class="btn primary" id="btnOpenPairWeb">Otevřít sweet.tv</button>
+            <button class="btn" id="btnCloseLogin3">Zrušit</button>
           </div>
         </div>
       </div>
@@ -785,6 +849,7 @@
   <aside id="panelT">
     <div class="ptHead">
       <div class="ptTitle">✨ Obrazové filtry</div>
+      <span id="ptPinBadge"></span>
       <div class="ptProfCtr">
         <select id="ptProfSel" title="Vybrat předvolbu nebo vlastní profil"></select>
         <button class="ptPill" id="ptProfSave" title="Uložit aktuální filtry jako vlastní profil">💾</button>
@@ -949,7 +1014,8 @@
 const SOURCES = [
   { id:'sltv', name:'SledováníTV', short:'STV', color:'#e11d48', logo:'src/assets/sltv-icon.jpg', chip:'red', loginUrl:'https://sledovat.tv/welcome/login' },
   { id:'oneplay', name:'Oneplay', short:'OP', color:'#2563eb', logo:'src/assets/oneplay-icon.jpg', chip:'dark', loginUrl:'https://www.oneplay.cz/prihlaseni' },
-  { id:'vodafone', name:'Vodafone TV', short:'VTV', color:'#e60000', logo:'data:image/svg+xml;utf8,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2714%27%20fill=%27%23e60000%27/%3E%3Ccircle%20cx=%2760%27%20cy=%2745%27%20r=%2724%27%20fill=%27%23ffffff%27/%3E%3Cpath%20d=%27M62%2028c-9%203-14%2010-14%2019%200%2010%207%2016%2015%2016%208%200%2014-6%2014-14%200-7-5-12-12-12-2%200-4%20.5-5%201.3%201-4.5%204.2-7.8%209-9.2L62%2028z%27%20fill=%27%23e60000%27/%3E%3Ctext%20x=%2760%27%20y=%2797%27%20text-anchor=%27middle%27%20font-family=%27system-ui,Segoe%20UI,sans-serif%27%20font-size=%2714%27%20font-weight=%27700%27%20fill=%27%23ffffff%27%3EVodafone%20TV%3C/text%3E%3C/svg%3E', chip:'red', loginUrl:'https://www.vodafonetv.cz/' }
+  { id:'vodafone', name:'Vodafone TV', short:'VTV', color:'#e60000', logo:'data:image/svg+xml;utf8,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2714%27%20fill=%27%23e60000%27/%3E%3Ccircle%20cx=%2760%27%20cy=%2745%27%20r=%2724%27%20fill=%27%23ffffff%27/%3E%3Cpath%20d=%27M62%2028c-9%203-14%2010-14%2019%200%2010%207%2016%2015%2016%208%200%2014-6%2014-14%200-7-5-12-12-12-2%200-4%20.5-5%201.3%201-4.5%204.2-7.8%209-9.2L62%2028z%27%20fill=%27%23e60000%27/%3E%3Ctext%20x=%2760%27%20y=%2797%27%20text-anchor=%27middle%27%20font-family=%27system-ui,Segoe%20UI,sans-serif%27%20font-size=%2714%27%20font-weight=%27700%27%20fill=%27%23ffffff%27%3EVodafone%20TV%3C/text%3E%3C/svg%3E', chip:'red', loginUrl:'https://www.vodafonetv.cz/' },
+  { id:'sweettv', name:'SWEET.TV', short:'SW', color:'#00c8d7', logo:'data:image/svg+xml;utf8,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2714%27%20fill=%27%230e1b2a%27/%3E%3Ccircle%20cx=%2760%27%20cy=%2745%27%20r=%2724%27%20fill=%27%2300c8d7%27/%3E%3Cpolygon%20points=%2753,33%2074,45%2053,57%27%20fill=%27%23ffffff%27/%3E%3Ctext%20x=%2760%27%20y=%2797%27%20text-anchor=%27middle%27%20font-family=%27system-ui,Segoe%20UI,sans-serif%27%20font-size=%2715%27%20font-weight=%27800%27%20fill=%27%23ffffff%27%3ESWEET%3Ctspan%20fill=%27%2300c8d7%27%3E.TV%3C/tspan%3E%3C/text%3E%3C/svg%3E', chip:'dark', loginUrl:'https://sweet.tv/' }
 ];
 const ST = (name,ini,color,now,pct,epg)=>({name,ini,color,now,pct,epg});
 const DATA = {
@@ -973,6 +1039,11 @@ const DATA = {
     ST('FilmBox','FBX','#e60000','Thriller: Zlom',38,[['17:30','Drama: Most'],['19:00','Thriller: Zlom',1,38],['20:50','Komedie: Víkend']]),
     ST('Eurosport 1','EU1','#1d4ed8','Cyklistika: etapa',68,[['16:30','Snooker: čtvrtfinále'],['18:30','Cyklistika: etapa',1,68],['20:30','Atletika: mítink']]),
     ST('National Geographic','NGC','#eab308','Letecké katastrofy',44,[['17:00','Divoká příroda'],['18:30','Letecké katastrofy',1,44],['20:00','Megastavby']])
+  ],
+  sweettv: [
+    ST('ČT1 HD','ČT1','#c8102e','Události',64,[['17:00','AZ-kvíz'],['19:00','Události',1,64],['20:00','Všechnopárty']]),
+    ST('Discovery','DSC','#0284c7','Zlatá horečka',42,[['17:00','Jak se co dělá'],['18:30','Zlatá horečka',1,42],['20:30','Lovci vraků']]),
+    ST('AXN','AXN','#be123c','Krimi: Námořní vyšetřovací',58,[['17:30','Akční seriál'],['19:00','Krimi: Námořní vyšetřovací',1,58],['21:00','Film večera']])
   ]
 };
 DATA.sltv.find(s=>s.name==='Óčko').locked='pin';
@@ -1062,7 +1133,7 @@ function progEndMin(st, p) {
   }
   return s + 60;
 }
-const activeRec = { sltv: null, oneplay: null, vodafone: null };
+const activeRec = { sltv: null, oneplay: null, vodafone: null, sweettv: null };
 let pendingCollisionAction = null;
 function findRecCollisions(src, startMin, endMin, excludeKey) {
   const hits = [];
@@ -1251,7 +1322,7 @@ let curSrc = 'sltv';
 let selIdx = 0;
 let favs = ['ČT1','Nova','ČT sport'];
 let paused = false;
-let logged = { sltv:true, oneplay:true, vodafone:true }; /* prototyp startuje prihlaseny (demo) */
+let logged = { sltv:true, oneplay:true, vodafone:true, sweettv:true }; /* prototyp startuje prihlaseny (demo) */
 const ch = () => logged[curSrc] ? DATA[curSrc] : [];
 
 const $ = s=>document.querySelector(s);
@@ -1282,6 +1353,7 @@ function srcOf(){ return SOURCES.find(s=>s.id===curSrc); }
 
 /* ---- main stage ---- */
 function renderStage(){
+  if(window.__fltApi) window.__fltApi.sync();
   const list = ch();
   const st = list[Math.min(selIdx,list.length-1)];
   if(!st){
@@ -2081,10 +2153,12 @@ const DEMO_PROFILES=[{name:'Alena',color:'#2563eb'},{name:'Petr',color:'#059669'
 let loginFor=null;
 const loginModal=document.getElementById('loginModal');
 function showCreds(){ document.getElementById('loginStepCreds').style.display='';
-  document.getElementById('loginStepProfiles').style.display='none'; }
+  document.getElementById('loginStepProfiles').style.display='none';
+  document.getElementById('loginStepCode').style.display='none'; }
 function showProfiles(){
   document.getElementById('loginStepCreds').style.display='none';
   document.getElementById('loginStepProfiles').style.display='';
+  document.getElementById('loginStepCode').style.display='none';
   const w=document.getElementById('profileList'); w.innerHTML='';
   DEMO_PROFILES.forEach(pr=>{
     const d=document.createElement('div'); d.className='prof';
@@ -2102,6 +2176,14 @@ function showLoginError(msg){
   (u.value?pw:u).focus();
 }
 function openLoginModal(id){ loginFor=id;
+  if(id==='sweettv'){
+    document.getElementById('loginStepCreds').style.display='none';
+    document.getElementById('loginStepProfiles').style.display='none';
+    document.getElementById('loginStepCode').style.display='';
+    document.getElementById('pairCodeVal').textContent='SW'+String(Math.floor(1000+Math.random()*9000));
+    loginModal.classList.add('on');
+    return;
+  }
   document.getElementById('loginTitle').textContent='Přihlášení – '+SOURCES.find(x=>x.id===id).name+' (demo)';
   document.getElementById('loginHint').textContent=id==='oneplay'
     ? 'Zadej jméno a heslo. Po ověření se ukáže výběr profilu.'
@@ -2121,6 +2203,13 @@ function finishDemoLogin(profile){
 }
 document.getElementById('btnCloseLogin').onclick=closeLoginModal;
 document.getElementById('btnCloseLogin2').onclick=closeLoginModal;
+document.getElementById('btnCloseLogin3').onclick=closeLoginModal;
+document.getElementById('btnOpenPairWeb').onclick=()=>finishDemoLogin(null);
+document.getElementById('btnCopyPairCode').onclick=()=>{
+  try{ navigator.clipboard.writeText(document.getElementById('pairCodeVal').textContent); }catch{}
+  document.getElementById('btnCopyPairCode').textContent='Zkopírováno';
+  setTimeout(()=>{ document.getElementById('btnCopyPairCode').textContent='Kopírovat'; },1500);
+};
 document.getElementById('btnBackToCreds').onclick=showCreds;
 document.getElementById('loginUser').addEventListener('input',()=>document.getElementById('loginErr').classList.remove('on'));
 document.getElementById('loginPass').addEventListener('input',()=>document.getElementById('loginErr').classList.remove('on'));
@@ -2244,13 +2333,21 @@ function renderStations(){
     const bar='<div class="bar"><div style="width:'+st.pct+'%"></div></div>';
     const prog=ep&&ep[0] ? '<div class="progRow"><span>'+ep[0]+'</span>'+bar+'</div>' : bar;
     const lock=(st.locked&&st.locked!=='none') ? ' <span class="lock" title="uzamčeno">🔒</span>' : '';
+    const fltPinned=!!(window.__fltApi&&window.__fltApi.isPinned(st,curSrc));
+    const fltSvg='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2" y1="4" x2="14" y2="4"/><circle cx="5.5" cy="4" r="1.6" fill="currentColor"/><line x1="2" y1="8" x2="14" y2="8"/><circle cx="10.5" cy="8" r="1.6" fill="currentColor"/><line x1="2" y1="12" x2="14" y2="12"/><circle cx="7" cy="12" r="1.6" fill="currentColor"/></svg>';
     r.innerHTML='<div class="stIco" style="background:'+st.color+'">'+st.ini+'</div>'+
       '<div class="stMid"><div class="stName">'+st.name+lock+
       ' <span class="star '+(fav?'on':'')+'" title="oblíbená">'+(fav?'★':'☆')+'</span></div>'+
-      '<div class="stNow">'+st.now+'</div>'+prog+'</div>';
+      '<div class="stNow">'+st.now+'</div>'+prog+'</div>'+
+      '<button type="button" class="stFltPin'+(fltPinned?' on':'')+'" title="'+(fltPinned?'Připnutý vlastní filtr — kliknutím odepneš (použije se výchozí)':'Připnout aktuální obrazový filtr k této stanici')+'">'+fltSvg+'</button>';
     r.querySelector('.star').onclick=ev=>{ev.stopPropagation();
       if(fav) favs=favs.filter(x=>x!==st.name); else favs.push(st.name);
       renderFavs(); renderStations(); log((fav?'☆ odebráno z oblíbených: ':'★ oblíbená: ')+st.name);};
+    const pinBtn=r.querySelector('.stFltPin');
+    if(pinBtn) pinBtn.onclick=ev=>{ev.stopPropagation();
+      if(!window.__fltApi) return;
+      const nowPinned=window.__fltApi.togglePin(st,curSrc);
+      renderStations(); log((nowPinned?'📌 obrazový filtr připnut ke stanici: ':'📌 obrazový filtr odepnut od stanice: ')+st.name);};
     r.onmouseenter=()=>scheduleEpgPop(r,st);
     r.onmouseleave=()=>hideEpgPopSoon();
     r.onclick=()=>{ selIdx=i; renderFavs(); renderStage(); renderStations(); log('stanice → '+st.name+' („'+st.now+'“)'); };
@@ -2351,36 +2448,77 @@ function showProgDetail(row,st,rows,idx){
   pop.style.top=Math.max(8,Math.min(r.top-30,window.innerHeight-ph-8))+'px';
 }
 document.getElementById('epg').addEventListener('scroll',hideProgDetail,{passive:true});
-/* panely se vysouvaji priblizenim mysi k okraji; levy a dolni jen kdyz je program */
-let hideT=null, bottomHideT=null, topHideT=null;
+/* panely se vysouvaji priblizenim mysi k okraji (nebo pohybem mysi nad streamem dle nastaveni); levy a dolni jen kdyz je program */
+const PANEL_HIDE_MS=350;
+let hoverPanels={ top:false, bottom:false, left:false, right:false };
+try{
+  const savedHp=JSON.parse(localStorage.getItem('protoHoverPanels')||'{}');
+  if(savedHp && typeof savedHp==='object'){
+    hoverPanels={ top:savedHp.top===true, bottom:savedHp.bottom===true, left:savedHp.left===true, right:savedHp.right===true };
+  }
+}catch{}
+for(const [k,id] of [['top','pmTop'],['bottom','pmBottom'],['left','pmLeft'],['right','pmRight']]){
+  const el=document.getElementById(id);
+  if(el){
+    el.checked=!!hoverPanels[k];
+    el.addEventListener('change',()=>{
+      hoverPanels[k]=el.checked;
+      try{ localStorage.setItem('protoHoverPanels',JSON.stringify(hoverPanels)); }catch{}
+      log('panely při pohybu myší: '+k+' = '+(el.checked?'zapnuto':'vypnuto'));
+    });
+  }
+}
+let hideT=null, bottomHideT=null, topHideT=null, stageHoverT=null, lastMX=-1, lastMY=-1;
 function scheduleClose(){
   hideProgDetail();
   clearTimeout(hideT);
   hideT=setTimeout(()=>{
     if(!ch().length){ document.body.classList.remove('leftOpen'); return; }
     document.body.classList.remove('rightOpen','leftOpen');
-  },350);
+  },PANEL_HIDE_MS);
 }
 function scheduleBottomClose(){
   if(bottomHideT) return;
-  bottomHideT=setTimeout(()=>{ bottomHideT=null; document.body.classList.remove('bottomOpen'); },350);
+  bottomHideT=setTimeout(()=>{ bottomHideT=null; document.body.classList.remove('bottomOpen'); },PANEL_HIDE_MS);
 }
 function cancelBottomClose(){
   if(bottomHideT){ clearTimeout(bottomHideT); bottomHideT=null; }
 }
 function scheduleTopClose(){
   if(topHideT) return;
-  topHideT=setTimeout(()=>{ topHideT=null; document.body.classList.remove('topOpen'); },350);
+  topHideT=setTimeout(()=>{ topHideT=null; document.body.classList.remove('topOpen'); },PANEL_HIDE_MS);
 }
 function cancelTopClose(){
   if(topHideT){ clearTimeout(topHideT); topHideT=null; }
 }
+function cancelStageHover(){
+  if(stageHoverT){ clearTimeout(stageHoverT); stageHoverT=null; }
+}
 document.addEventListener('mousemove',e=>{
+  const moved=e.clientX!==lastMX || e.clientY!==lastMY;
+  lastMX=e.clientX; lastMY=e.clientY;
+  const inStream=!(e.target && e.target.closest && e.target.closest('#panelR, #panelL, #panelT, #panelB, #epgPop, #helpPop, #epgNotifyStack, #loginModal, .protoModal'));
+  const anyHover=hoverPanels.top||hoverPanels.bottom||hoverPanels.left||hoverPanels.right;
+  if(moved && inStream && anyHover){
+    if(hoverPanels.right){ clearTimeout(hideT); document.body.classList.add('rightOpen'); }
+    if(hoverPanels.left && ch().length && !activeRec[curSrc]){ clearTimeout(hideT); document.body.classList.add('leftOpen'); }
+    if(hoverPanels.top){ cancelTopClose(); document.body.classList.add('topOpen'); }
+    if(hoverPanels.bottom && ch().length){ cancelBottomClose(); updateBottomClock(); document.body.classList.add('bottomOpen'); }
+    cancelStageHover();
+    stageHoverT=setTimeout(()=>{
+      stageHoverT=null;
+      const over=sel=>{ const el=document.querySelector(sel); return !!(el && el.matches(':hover')); };
+      if(hoverPanels.top && !over('#panelT') && lastMY>24) document.body.classList.remove('topOpen');
+      if(hoverPanels.bottom && !over('#panelB') && lastMY<window.innerHeight-24) document.body.classList.remove('bottomOpen');
+      if(hoverPanels.left && !over('#panelL') && !over('#epgPop') && lastMX>24){ hideProgDetail(); document.body.classList.remove('leftOpen'); }
+      if(hoverPanels.right && ch().length && !over('#panelR') && !over('#epgPop') && lastMX<window.innerWidth-24){ hideEpgPop(); document.body.classList.remove('rightOpen'); }
+    },PANEL_HIDE_MS);
+  }
   if(e.clientX>=window.innerWidth-24){ clearTimeout(hideT); document.body.classList.add('rightOpen'); }
   else if(e.clientX<=24&&ch().length&&!activeRec[curSrc]){ clearTimeout(hideT); document.body.classList.add('leftOpen'); }
   if(e.clientY<=24 && e.clientX>60 && e.clientX<window.innerWidth-60){
     cancelTopClose(); document.body.classList.add('topOpen');
-  } else if(document.body.classList.contains('topOpen')){
+  } else if(document.body.classList.contains('topOpen') && !(inStream && hoverPanels.top && stageHoverT)){
     const pt=document.getElementById('panelT');
     const h=pt?pt.offsetHeight:150;
     if(e.clientY<=h+8) cancelTopClose();
@@ -2389,7 +2527,7 @@ document.addEventListener('mousemove',e=>{
   if(ch().length){
     if(e.clientY>=window.innerHeight-24){
       cancelBottomClose(); updateBottomClock(); document.body.classList.add('bottomOpen');
-    } else if(document.body.classList.contains('bottomOpen')){
+    } else if(document.body.classList.contains('bottomOpen') && !(inStream && hoverPanels.bottom && stageHoverT)){
       const pb=document.getElementById('panelB'), tab=document.getElementById('nbClockTab');
       const h=(pb?pb.offsetHeight:130)+(tab?tab.offsetHeight:28);
       if(e.clientY>=window.innerHeight-h) cancelBottomClose();
@@ -2397,13 +2535,45 @@ document.addEventListener('mousemove',e=>{
     }
   }
 });
-document.addEventListener('mouseleave',()=>{ cancelBottomClose(); cancelTopClose(); document.body.classList.remove('bottomOpen','topOpen'); });
+document.addEventListener('mouseleave',()=>{ cancelStageHover(); cancelBottomClose(); cancelTopClose(); document.body.classList.remove('bottomOpen','topOpen'); });
 /* Obrazove filtry (horni popup menu) */
 (function initVideoFilters(){
   const stg=document.getElementById('stage');
   const vigOv=document.getElementById('fltVigOv'), noiseOv=document.getElementById('fltNoiseOv');
   const DEF={ bright:100, cont:100, sat:100, warm:0, tone:0, noise:0, vig:0, cas:0, up:0, auto:0, bypass:false };
-  const flt={ ...DEF };
+  let defaultFlt={ ...DEF };
+  let pinnedFlt={ 'sltv|ČT2':{ ...DEF, bright:95, cont:115, sat:92, warm:8, tone:25, noise:8, vig:35 } };
+  try{ const sp=JSON.parse(localStorage.getItem('proto_pinned_flt')||'null'); if(sp&&typeof sp==='object') pinnedFlt=sp; }catch{}
+  let flt={ ...defaultFlt };
+  const stFltKey=(st,src)=>(st?((src||curSrc)+'|'+st.name):null);
+  const activeSt=()=>{ const l=ch(); return l[Math.min(selIdx,l.length-1)]||null; };
+  const activeFltKey=()=>stFltKey(activeSt(),curSrc);
+  function savePinned(){ try{ localStorage.setItem('proto_pinned_flt', JSON.stringify(pinnedFlt)); }catch{} }
+  function updatePinBadge(){
+    const b=document.getElementById('ptPinBadge'); if(!b) return;
+    const st=activeSt(), k=stFltKey(st,curSrc), on=!!(k&&pinnedFlt[k]);
+    b.classList.toggle('on',on);
+    b.textContent=on&&st?('📌 '+st.name):'';
+  }
+  let lastSyncedKey;
+  function syncStationFilter(force=false){
+    const k=activeFltKey(), on=!!(k&&pinnedFlt[k]), sig=(k||'')+'|'+(on?'1':'0');
+    if(!force&&sig===lastSyncedKey){ updatePinBadge(); return; }
+    lastSyncedKey=sig;
+    flt=on?{ ...DEF, ...pinnedFlt[k] }:{ ...DEF, ...defaultFlt };
+    applyFlt(false);
+    updatePinBadge();
+  }
+  window.__fltApi={
+    sync:()=>syncStationFilter(false),
+    isPinned:(st,src)=>{ const k=stFltKey(st,src); return !!(k&&pinnedFlt[k]); },
+    togglePin:(st,src)=>{
+      const k=stFltKey(st,src); if(!k) return false;
+      const isCur=k===activeFltKey();
+      if(pinnedFlt[k]){ delete pinnedFlt[k]; savePinned(); if(isCur) syncStationFilter(true); else updatePinBadge(); return false; }
+      pinnedFlt[k]={ ...flt }; savePinned(); if(isCur){ lastSyncedKey=k+'|1'; updatePinBadge(); } return true;
+    }
+  };
   const BUILTIN={
     standardEnhanced:{ label:'Standard - vylepšeno', bright:105, cont:95, sat:95, warm:0, tone:15, noise:2, vig:0, cas:2, up:1, auto:1 },
     cinema:{ label:'Kino', bright:95, cont:115, sat:92, warm:8, tone:25, noise:8, vig:35, cas:0, up:0, auto:0 },
@@ -2436,7 +2606,7 @@ document.addEventListener('mouseleave',()=>{ cancelBottomClose(); cancelTopClose
     if(selVal) sel.value=selVal;
     if(del) del.disabled=!sel.value.startsWith('custom:');
   }
-  function applyFlt(){
+  function applyFlt(persist=true){
     const casBoost = flt.cas===2 ? 1.08 : (flt.cas===1 ? 1.04 : 1);
     const toneBoost = 1 + (flt.tone / 100) * 0.25;
     const autoB = flt.auto ? 1.06 : 1, autoC = flt.auto ? 1.08 : 1;
@@ -2454,6 +2624,12 @@ document.addEventListener('mouseleave',()=>{ cancelBottomClose(); cancelTopClose
     document.querySelectorAll('[data-cas]').forEach(b=>b.classList.toggle('on',+b.dataset.cas===flt.cas));
     document.querySelectorAll('[data-up]').forEach(b=>b.classList.toggle('on',+b.dataset.up===flt.up));
     document.querySelectorAll('[data-auto]').forEach(b=>b.classList.toggle('on',+b.dataset.auto===flt.auto));
+    if(persist){
+      const k=activeFltKey();
+      if(k&&pinnedFlt[k]){ pinnedFlt[k]={ ...flt }; savePinned(); }
+      else { defaultFlt={ ...flt }; }
+      updatePinBadge();
+    }
   }
   [['fltBright','bright'],['fltCont','cont'],['fltSat','sat'],['fltWarm','warm'],['fltTone','tone'],['fltNoise','noise'],['fltVig','vig']].forEach(([id,k])=>{
     document.getElementById(id).oninput=e=>{
@@ -2575,7 +2751,7 @@ document.addEventListener('keydown',e=>{
   if(e.key===' '){ e.preventDefault(); if(ch().length) togglePause(); }
   else if(e.key==='f'||e.key==='F'){ toggleFS(); }
   else if(e.key==='o'||e.key==='O'){ setOfflineDemo(!document.body.classList.contains('offline')); }
-  else if(e.key==='Escape'){ document.body.classList.remove('rightOpen','leftOpen','bottomOpen'); hideEpgPop(); hideProgDetail(); closeLoginModal(); closeCollisionModal(); closeStopRecModal(); }
+  else if(e.key==='Escape'){ cancelStageHover(); cancelBottomClose(); cancelTopClose(); document.body.classList.remove('rightOpen','leftOpen','bottomOpen','topOpen'); hideEpgPop(); hideProgDetail(); closeLoginModal(); closeCollisionModal(); closeStopRecModal(); }
   else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
     if(activeRec[curSrc]){ log('přepínání stanic je během nahrávání zablokováno'); return; }
     const list=ch(); if(!list.length) return;

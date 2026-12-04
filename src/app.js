@@ -19,6 +19,20 @@ import {
   normalizeKalturaLogoUrl,
   buildVodafoneThumbUrl,
 } from './lib/vodafone.js';
+import {
+  buildSweetDevicePayload,
+  parseSweetAuthResponse,
+  parseSweetStartResponse,
+  parseSweetStatusResponse,
+  parseSweetChannelsResponse,
+  parseSweetEpgList,
+  parseSweetOpenStreamResponse,
+  parseHlsImageStreamUrl,
+  parseHlsFirstStreamUrl,
+  parseHlsStartPdtMs,
+  parseHlsThumbPlaylist,
+  resolveSweetThumb,
+} from './lib/sweettv.js';
 
 // Tauri v2: nativni je window.__TAURI_INTERNALS__.invoke; __TAURI__.invoke je zalozni.
 // Diagnostika mostu (bezi i bez nej, vysledek cteme z localStorage na disku).
@@ -171,15 +185,17 @@ const SOURCES = [
   { id: 'sltv', name: 'SledováníTV', logo: 'assets/sltv-icon.jpg', chip: 'plain', loginUrl: 'https://sledovat.tv/welcome/login' },
   { id: 'oneplay', name: 'Oneplay', logo: 'assets/oneplay-icon.jpg', chip: 'plain', loginUrl: 'https://www.oneplay.cz/prihlaseni' },
   { id: 'vodafone', name: 'Vodafone TV', logo: 'data:image/svg+xml;utf8,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2714%27%20fill=%27%23e60000%27/%3E%3Ccircle%20cx=%2760%27%20cy=%2745%27%20r=%2724%27%20fill=%27%23ffffff%27/%3E%3Cpath%20d=%27M62%2028c-9%203-14%2010-14%2019%200%2010%207%2016%2015%2016%208%200%2014-6%2014-14%200-7-5-12-12-12-2%200-4%20.5-5%201.3%201-4.5%204.2-7.8%209-9.2L62%2028z%27%20fill=%27%23e60000%27/%3E%3Ctext%20x=%2760%27%20y=%2797%27%20text-anchor=%27middle%27%20font-family=%27system-ui,Segoe%20UI,sans-serif%27%20font-size=%2714%27%20font-weight=%27700%27%20fill=%27%23ffffff%27%3EVodafone%20TV%3C/text%3E%3C/svg%3E', chip: 'plain', loginUrl: 'https://www.vodafonetv.cz/' },
+  { id: 'sweettv', name: 'SWEET.TV', logo: 'data:image/svg+xml;utf8,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2714%27%20fill=%27%230e1b2a%27/%3E%3Ccircle%20cx=%2760%27%20cy=%2745%27%20r=%2724%27%20fill=%27%2300c8d7%27/%3E%3Cpolygon%20points=%2753,33%2074,45%2053,57%27%20fill=%27%23ffffff%27/%3E%3Ctext%20x=%2760%27%20y=%2797%27%20text-anchor=%27middle%27%20font-family=%27system-ui,Segoe%20UI,sans-serif%27%20font-size=%2715%27%20font-weight=%27800%27%20fill=%27%23ffffff%27%3ESWEET%3Ctspan%20fill=%27%2300c8d7%27%3E.TV%3C/tspan%3E%3C/text%3E%3C/svg%3E', chip: 'plain', loginUrl: 'https://sweet.tv/' },
 ];
+const SRC_IDS = ['sltv', 'oneplay', 'vodafone', 'sweettv'];
 const srcOf = (id) => SOURCES.find((s) => s.id === (id || curSrc));
 
 let curSrc = 'sltv';
 let selIdx = 0;
 let selBySrc = {}; // zapamatovany vyber stanice pro kazdy zdroj (preziti prepnuti i restartu)
 let autoplayed = false, bootSelIdx = 0, bootSrc = 'sltv'; // autoplay probehne jen jednou a jen bez rucni zmeny
-let favBySrc = { sltv: [], oneplay: [], vodafone: [] }; // oblibene STRIKTNE per-source: 'eid:<id>' | 'op:<id>' | 'vf:<id>' | 'name:<jmeno>'
-const favKey = (st) => (st.eid ? 'eid:' + st.eid : st.opId ? 'op:' + st.opId : st.vfId ? 'vf:' + st.vfId : 'name:' + st.name);
+let favBySrc = { sltv: [], oneplay: [], vodafone: [], sweettv: [] }; // oblibene STRIKTNE per-source: 'eid:<id>' | 'op:<id>' | 'vf:<id>' | 'sw:<id>' | 'name:<jmeno>'
+const favKey = (st) => (st.eid ? 'eid:' + st.eid : st.opId ? 'op:' + st.opId : st.vfId ? 'vf:' + st.vfId : st.swId ? 'sw:' + st.swId : 'name:' + st.name);
 const favList = () => favBySrc[curSrc] || (favBySrc[curSrc] = []);
 function stationByFav(key) {
   const list = channels();
@@ -187,13 +203,14 @@ function stationByFav(key) {
   if (key.startsWith('eid:')) { const f = list.find((s) => s.eid && ('eid:' + s.eid) === key); if (f) return f; }
   else if (key.startsWith('op:')) { const f = list.find((s) => s.opId && ('op:' + s.opId) === key); if (f) return f; }
   else if (key.startsWith('vf:')) { const f = list.find((s) => s.vfId && ('vf:' + s.vfId) === key); if (f) return f; }
+  else if (key.startsWith('sw:')) { const f = list.find((s) => s.swId && ('sw:' + s.swId) === key); if (f) return f; }
   else if (key.startsWith('name:')) { const f = list.find((s) => s.name === key.slice(5)); if (f) return f; }
   else { const f = list.find((s) => s.name === key); if (f) return f; }
   return undefined;
 }
 const favHas = (st) => favList().includes(favKey(st));
 function findStationEverywhere(pred) {
-  for (const src of ['sltv', 'oneplay', 'vodafone']) {
+  for (const src of SRC_IDS) {
     const f = (liveChannels[src] || []).find(pred);
     if (f) return { src, st: f };
   }
@@ -233,10 +250,10 @@ function favToggle(st) {
 }
 let paused = false;
 let everPlayed = false;
-let liveChannels = { sltv: [], oneplay: [], vodafone: [] };  // jen realna data po prihlaseni
-let epgBySrc = { sltv: {}, oneplay: {}, vodafone: {} };      // EPG STRIKTNE per-source, zadne sdileni klicu:
+let liveChannels = { sltv: [], oneplay: [], vodafone: [], sweettv: [] };  // jen realna data po prihlaseni
+let epgBySrc = { sltv: {}, oneplay: {}, vodafone: {}, sweettv: {} };      // EPG STRIKTNE per-source, zadne sdileni klicu:
                                               // sltv: {stanice: [...]}, oneplay: {<channelId>: [...]}
-let authMeta = { sltv: null, oneplay: null, vodafone: null }; // {logged, profileId?, profileName?, manual?, updatedAt}
+let authMeta = { sltv: null, oneplay: null, vodafone: null, sweettv: null }; // {logged, profileId?, profileName?, manual?, updatedAt}
 let hls = null, dashPlayer = null;
 
 const channels = () => liveChannels[curSrc] || [];
@@ -261,12 +278,13 @@ function epgRowsFor(st) {
   // Zadny fallback pres jmena mezi zdroji — cizi program je horsi nez zadny.
   if (st.opId) { const r = epgBySrc.oneplay[st.opId]; return r && r.length ? r : null; }
   if (st.vfEpgId) { const r = epgBySrc.vodafone[st.vfEpgId]; return r && r.length ? r : null; }
+  if (st.swId) { const r = epgBySrc.sweettv[st.swId]; return r && r.length ? r : null; }
   return matchEpgRows(epgBySrc.sltv, st.name, st.eid);
 }
 /* Pripominky: zvonecek v radku poradu → v dany cas aplikace sama prepne (vcetne zdroje) a spusti.
    Klic = zdroj|kanal|porad (stabilni id), prošle (po konci poradu) se mazeji. Muze jich byt vic. */
 let reminders = {};
-const chanKeyOf = (st) => st.eid || st.opId || st.vfId || st.name;
+const chanKeyOf = (st) => st.eid || st.opId || st.vfId || st.swId || st.name;
 const rowIdOf = (p) => p.id || (p.s ? 's' + p.s : 't' + p.t);
 const remKey = (src, st, p) => src + '|' + chanKeyOf(st) + '|' + rowIdOf(p);
 function toggleReminder(st, p, srcOverride) {
@@ -491,10 +509,26 @@ if (autostartChk && invoke) {
     }
   });
 }
+// Panely zobrazene pri pohybu mysi v oblasti streamu (skryji se po PANEL_HIDE_MS klidu).
+let hoverPanels = { top: false, bottom: false, left: false, right: false };
+function syncHoverPanelsUi() {
+  for (const [k, id] of [['top', 'pmTop'], ['bottom', 'pmBottom'], ['left', 'pmLeft'], ['right', 'pmRight']]) {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!hoverPanels[k];
+  }
+}
+for (const [k, id] of [['top', 'pmTop'], ['bottom', 'pmBottom'], ['left', 'pmLeft'], ['right', 'pmRight']]) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', () => {
+    hoverPanels[k] = el.checked;
+    persistSoon();
+    log('panely při pohybu myší: ' + k + ' = ' + (el.checked ? 'zapnuto' : 'vypnuto'));
+  });
+}
 // ---------- Nahravani (HLS -> .ts pres Rust backend) ----------
 let recCfg = { codec: 'ts', pad: 10, dir: '', fmt: '{date}_{time}_{channel}_{title}' };
 try { Object.assign(recCfg, JSON.parse(localStorage.getItem('tvklient.recCfg') || '{}')); } catch {}
-const activeRec = { sltv: null, oneplay: null, vodafone: null };
+const activeRec = { sltv: null, oneplay: null, vodafone: null, sweettv: null };
 const isLiveRec = (src) => !!(activeRec[src] && !activeRec[src].archiveDl);
 let pendingCollisionAction = null, stopModalSrc = null, stopModalCloseApp = false;
 function saveRecCfg() {
@@ -616,8 +650,20 @@ async function startRecordingNow(src, st, p, fromStart = false, quiet = false) {
     log('nahrávání: Vodafone TV DRM stream nelze nahrávat (' + st.name + ')');
     return false;
   }
-  let url = fromStart ? await fetchTimeshiftUrl(st, p).catch(() => null) : st.streamUrl;
-  if (!url && st.opId) {
+  let url = (!st.swId && fromStart) ? await fetchTimeshiftUrl(st, p).catch(() => null) : (st.swId ? null : st.streamUrl);
+  if (st.swId) {
+    try {
+      const m = await sweetOpenStream(st, fromStart && p ? p.id : null, false);
+      if (!m || !m.url) { if (!quiet) toast('Nepodařilo se získat stream pro nahrávání.'); return false; }
+      if (m.drm || m.scheme === 'HTTP_DASH') {
+        if (!quiet) toast('SWEET.TV: tento kanál používá DASH/DRM — nahrávání není podporováno.');
+        log('nahrávání: SWEET.TV DASH/DRM stream nelze nahrávat (' + st.name + ')');
+        return false;
+      }
+      url = m.url;
+      if (!fromStart) st.streamUrl = url;
+    } catch (e) { log('nahrávání SWEET.TV selhalo (URL): ' + (e?.message || e)); return false; }
+  } else if (!url && st.opId) {
     try {
       const tok = await oneplayToken();
       const m = await oneplayPlayUrl(tok, st.opId);
@@ -763,12 +809,12 @@ function renderRecPanel() {
   document.getElementById('rhSub').textContent = t('streamHiddenSub') + ' · ' + formatElapsed(r.elapsedSec) + ' · ' + formatBytes(r.bytes);
 }
 setInterval(async () => {
-  if (!activeRec.sltv && !activeRec.oneplay && !activeRec.vodafone) return;
+  if (!SRC_IDS.some((s) => activeRec[s])) return;
   if (invoke) {
     try {
       const st = await invoke('rec_status');
       const now = Date.now();
-      for (const src of ['sltv', 'oneplay', 'vodafone']) {
+      for (const src of SRC_IDS) {
         const r = activeRec[src];
         if (!r) continue;
         if (r.converting) {
@@ -919,7 +965,7 @@ document.addEventListener('keydown', (e) => {
   if (tag === 'button') return;
   if (e.key === ' ') { e.preventDefault(); if (currentStation()) togglePause(); }
   else if (e.key === 'f' || e.key === 'F') toggleMax();
-  else if (e.key === 'Escape') { cancelBottomClose(); cancelTopClose(); document.body.classList.remove('rightOpen', 'leftOpen', 'bottomOpen', 'topOpen'); hideEpgPop(); hideProgDetail(); closeLoginModal(); closeCollisionModal(); closeStopRecModal(); }
+  else if (e.key === 'Escape') { cancelStageHover(); cancelBottomClose(); cancelTopClose(); document.body.classList.remove('rightOpen', 'leftOpen', 'bottomOpen', 'topOpen'); hideEpgPop(); hideProgDetail(); closeLoginModal(); closeCollisionModal(); closeStopRecModal(); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (isLiveRec(curSrc)) return;
     const list = channels();
@@ -997,7 +1043,7 @@ function exitOffline() {
   wakeRecovery('net-back');
 }
 async function wakeRecovery(reason) {
-  if (document.hidden || (!authMeta.sltv && !authMeta.oneplay && !authMeta.vodafone)) return;
+  if (document.hidden || !SRC_IDS.some((s) => authMeta[s])) return;
   if (recovering) { pendingWake = reason; return; }
   recovering = true;
   diag('wakeRecovery(' + reason + ') start, online=' + navigator.onLine);
@@ -1037,6 +1083,10 @@ async function wakeRecovery(reason) {
     if (authMeta.vodafone && authMeta.vodafone.logged) jobs.push((async () => {
       try { await withConnecting('vodafone', () => vtvEnsureEpg(true)); } catch (e) { log('obnova po probuzení (vodafone): ' + (e?.message || e)); }
       await finishSrc('vodafone');
+    })());
+    if (authMeta.sweettv && authMeta.sweettv.logged) jobs.push((async () => {
+      try { await withConnecting('sweettv', () => sweetLoadChannelsAndEpg(true)); } catch (e) { log('obnova po probuzení (sweettv): ' + (e?.message || e)); }
+      await finishSrc('sweettv');
     })());
     await Promise.all(jobs);
   } finally {
@@ -1106,9 +1156,10 @@ setInterval(() => {
       }).catch(() => {});
     }
   }
-  // Propadle Oneplay/Vodafone EPG dotahnout hned (necekat na 15min timer).
+  // Propadle Oneplay/Vodafone/SWEET.TV EPG dotahnout hned (necekat na 15min timer).
   if (!opEpgFresh()) oneplayEnsureEpg().then((n) => { if (n > 0) { persistCache(); renderAll(); } }).catch(() => {});
   if (!vtvEpgFresh()) vtvEnsureEpg().then((n) => { if (n > 0) { persistCache(); renderAll(); } }).catch(() => {});
+  if (!sweetEpgFresh()) sweetLoadChannelsAndEpg(false).then((n) => { if (n > 0) { persistCache(); renderAll(); } }).catch(() => {});
   checkSnoozedWatches();
   renderStations(); renderStage();
 }, 60000);
@@ -1137,6 +1188,14 @@ setInterval(() => {
         const n = await vtvEnsureEpg(true);
         if (n > 0) { renderAll(); log('Vodafone TV EPG obnoveno (timer)'); }
       } catch (e) { log('Vodafone TV EPG timer selhal: ' + (e?.message || e)); }
+    })());
+  }
+  if (authMeta.sweettv && authMeta.sweettv.logged) {
+    jobs.push((async () => {
+      try {
+        const n = await sweetLoadChannelsAndEpg(true);
+        if (n > 0) { persistCache(); renderAll(); log('SWEET.TV EPG obnoveno (timer)'); }
+      } catch (e) { log('SWEET.TV EPG timer selhal: ' + (e?.message || e)); }
     })());
   }
   if (jobs.length) Promise.allSettled(jobs);
@@ -1248,6 +1307,7 @@ function stopStream() {
   setStickyToast(null);
   if (dashDiagTimer) { clearInterval(dashDiagTimer); dashDiagTimer = null; }
   vtvSsmStop().catch(() => {});
+  sweetCloseActiveStream().catch(() => {});
   try { video.pause(); } catch {}
   video.removeAttribute('src');
   try { video.load(); } catch {}
@@ -1382,19 +1442,37 @@ async function playStation(st, quiet = true, startPos = -1) {
     } else if (st.drm && window.dashjs) {
       dashPlayer = dashjs.MediaPlayer().create();
       dashPlayer.setProtectionData({ 'com.widevine.alpha': { serverURL: st.drm.licenceUrl } });
+      const evs = window.dashjs?.MediaPlayer?.events || {};
+      if (startPos > 0 && evs.PLAYBACK_METADATA_LOADED) {
+        let sought = false;
+        dashPlayer.on(evs.PLAYBACK_METADATA_LOADED, () => {
+          if (sought) return;
+          sought = true;
+          try { dashPlayer.seek(startPos); } catch {}
+        });
+      }
       dashPlayer.initialize(video, url, !paused);
       streamTypeLabel = 'DASH DRM';
       attachDashRateMeter(dashPlayer);
       startStreamRateMeter();
       log('DASH+Widevine → ' + st.name);
-    } else if (/\.mpd(\?|$)/i.test(url) && window.dashjs) {
+    } else if ((st.streamScheme === 'HTTP_DASH' || /\.mpd(\?|$)/i.test(url)) && window.dashjs) {
       dashPlayer = dashjs.MediaPlayer().create();
+      const evs = window.dashjs?.MediaPlayer?.events || {};
+      if (startPos > 0 && evs.PLAYBACK_METADATA_LOADED) {
+        let sought = false;
+        dashPlayer.on(evs.PLAYBACK_METADATA_LOADED, () => {
+          if (sought) return;
+          sought = true;
+          try { dashPlayer.seek(startPos); } catch {}
+        });
+      }
       dashPlayer.initialize(video, url, !paused);
       streamTypeLabel = 'DASH';
       attachDashRateMeter(dashPlayer);
       startStreamRateMeter();
       log('DASH → ' + st.name);
-    } else if (window.Hls && Hls.isSupported() && /\.m3u8(\?|$)/i.test(url)) {
+    } else if (window.Hls && Hls.isSupported() && (st.streamScheme === 'HTTP_HLS' || /\.m3u8(\?|$)/i.test(url))) {
       hls = new Hls({
         enableWorker: true,
         startPosition: startPos,
@@ -1427,6 +1505,37 @@ async function playStation(st, quiet = true, startPos = -1) {
         }
         if (quiet) { video.classList.add('on'); syncStageVideo(); } // drzet stav pro dalsi pokus
         else { toast('Stream se nepodařilo přehrát (' + (data.details || 'chyba') + ').'); renderIdle(); }
+      });
+      hls.on(Hls.Events.MANIFEST_LOADED, (_e, data) => {
+        if (!st || !st.swId) return;
+        const txt = data?.networkDetails?.responseText || '';
+        const baseUrl = data?.url || url;
+        if (txt) sweetLoadThumbsFromMaster(st, txt, baseUrl, inTimeshift && timeshiftProg ? String(timeshiftProg.id || '') : 'live').catch(() => {});
+      });
+      let swPdtSynced = false;
+      hls.on(Hls.Events.LEVEL_LOADED, (_e, data) => {
+        if (!st || !st.swId) return;
+        const frags = data?.details?.fragments;
+        if (!Array.isArray(frags) || !frags.length) return;
+        const f0 = frags.find((f) => Number.isFinite(f?.programDateTime));
+        if (!f0) return;
+        const streamStartMs = Math.round(f0.programDateTime - (f0.start || 0) * 1000);
+        st._swStreamStartMs = streamStartMs;
+        if (st._swThumbs) st._swThumbs.streamStartMs = streamStartMs;
+        if (inTimeshift && timeshiftProg && !swPdtSynced) {
+          swPdtSynced = true;
+          const prevBegin = timeshiftBeginMs;
+          timeshiftBeginMs = streamStartMs;
+          if (pendingSweetTargetMs !== null) {
+            const targetSec = Math.max(0, (pendingSweetTargetMs - streamStartMs) / 1000);
+            pendingSweetTargetMs = null;
+            pendingSeekSec = targetSec;
+            try { video.currentTime = targetSec; } catch {}
+          } else if (prevBegin && Math.abs(prevBegin - streamStartMs) > 2000) {
+            syncTimeshiftUi();
+          }
+          syncTimeshiftUi();
+        }
       });
       hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
         try {
@@ -1475,6 +1584,7 @@ function currentStation() {
   return list[Math.min(selIdx, list.length - 1)];
 }
 function renderStage() {
+  if (window.__fltApi) window.__fltApi.sync();
   const st = currentStation();
   stage.classList.toggle('empty', !st);
   const bi = $('#bigIcon');
@@ -1496,7 +1606,7 @@ function renderStage() {
   stage.classList.toggle('hasvideo', video.classList.contains('on'));
   renderBottomBar(st);
 }
-let inTimeshift = false, timeshiftProg = null, timeshiftBeginMs = 0, pendingSeekSec = null, playGen = 0;
+let inTimeshift = false, timeshiftProg = null, timeshiftBeginMs = 0, pendingSeekSec = null, pendingSweetTargetMs = null, playGen = 0;
 function fmtHms(ms) {
   const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
   return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
@@ -1543,6 +1653,7 @@ function canTimeshiftProg(st, p) {
   if (!st || !p || !p.id) return false;
   if (st.opId) return !st.drm;
   if (st.vfId) return !st.locked && (p.canTimeshift === true);
+  if (st.swId) return !st.locked && (p.canTimeshift === true);
   return (Number(st.timeshift) > 0) && (p.canTimeshift !== false);
 }
 async function fetchTimeshiftUrl(st, p) {
@@ -1552,6 +1663,13 @@ async function fetchTimeshiftUrl(st, p) {
     if (!m || !m.url) return null;
     st._vtvPlay = m;
     st.drm = m.clearContent ? null : { ssm: true, token: m.drmToken || '' };
+    return m.url;
+  }
+  if (st.swId) {
+    const m = await sweetOpenStream(st, p.id, true);
+    if (!m || !m.url) return null;
+    st.drm = m.drm || null;
+    st.streamScheme = m.scheme || null;
     return m.url;
   }
   if (st.opId) {
@@ -1601,6 +1719,7 @@ async function playFromStart(st, p, seekSec = 0) {
     timeshiftProg = p ? { ...p } : null;
     const bm = /[?&]begin=(\d+)/.exec(url);
     timeshiftBeginMs = bm ? (+bm[1] * 1000) : (p && p.s ? p.s : Date.now());
+    pendingSweetTargetMs = (st && st.swId && p && p.s) ? (p.s + seekSec * 1000) : null;
     const adjSeek = (p && p.s && bm) ? Math.max(0, Math.round((p.s - timeshiftBeginMs) / 1000) + seekSec) : seekSec;
     pendingSeekSec = adjSeek;
     paused = false;
@@ -1652,6 +1771,8 @@ function updateSeekPop(bar, ev, p, st) {
   bar.style.cursor = 'pointer';
   tab.textContent = fmtHms(targetMs);
   const tpl = st && st.thumbTemplate;
+  const tile = document.getElementById('nbSeekTile');
+  pop.classList.remove('tileMode');
   if (tpl && img) {
     // Oneplay/CETIN Broadpeak epoch = 2015-01-01T00:00:00Z (1420070400 s), 10 s na snimek (+20 s korekce live latency).
     img.style.objectPosition = '';
@@ -1679,6 +1800,38 @@ function updateSeekPop(bar, ev, p, st) {
     const info = base ? buildVodafoneThumbUrl(base, (targetMs - startMs) / 1000, 'CATCHUP') : null;
     if (info && info.url) {
       img.style.objectPosition = ((info.thumbIndex / 9) * 100).toFixed(4) + '% 50%';
+      if (info.url !== lastThumbUrl) {
+        lastThumbUrl = info.url;
+        img.onload = () => pop.classList.remove('timeOnly');
+        img.onerror = () => pop.classList.add('timeOnly');
+        img.src = info.url;
+      } else if (img.complete && img.naturalWidth > 0) {
+        pop.classList.remove('timeOnly');
+      }
+    } else {
+      pop.classList.add('timeOnly');
+    }
+  } else if (st && st.swId && img) {
+    // SWEET.TV: HLS #EXT-X-IMAGE-STREAM-INF (2D sprite / single frames) z archivniho nebo live manifestu.
+    const progId = p && p.id ? String(p.id) : null;
+    const th = (st._swThumbs && st._swThumbs.items && st._swThumbs.items.length
+      && (st._swThumbs.progId === progId || st._swThumbs.progId === 'live'))
+      ? st._swThumbs.items : null;
+    if (!th && progId) sweetEnsureThumbs(st, p).catch(() => {});
+    const baseStartMs = (st._swThumbs && Number.isFinite(st._swThumbs.streamStartMs))
+      ? st._swThumbs.streamStartMs
+      : (Number.isFinite(st._swStreamStartMs) ? st._swStreamStartMs : startMs);
+    const info = th ? resolveSweetThumb(th, targetMs, (targetMs - baseStartMs) / 1000) : null;
+    if (info && info.url && tile && (info.cols > 1 || info.rows > 1)) {
+      const px = info.cols > 1 ? ((info.col / (info.cols - 1)) * 100).toFixed(4) + '%' : '0%';
+      const py = info.rows > 1 ? ((info.row / (info.rows - 1)) * 100).toFixed(4) + '%' : '0%';
+      tile.style.backgroundImage = 'url("' + info.url + '")';
+      tile.style.backgroundSize = (info.cols * 100) + '% ' + (info.rows * 100) + '%';
+      tile.style.backgroundPosition = px + ' ' + py;
+      pop.classList.add('tileMode');
+      pop.classList.remove('timeOnly');
+    } else if (info && info.url) {
+      img.style.objectPosition = '';
       if (info.url !== lastThumbUrl) {
         lastThumbUrl = info.url;
         img.onload = () => pop.classList.remove('timeOnly');
@@ -1821,8 +1974,8 @@ let epgFilter = '';
 let epgSearchOtherCh = true;
 let epgSearchOtherSrc = false;
 let epgSearchDesc = false;
-const epgSearchVer = { sltv: 0, oneplay: 0, vodafone: 0 };
-const epgWorkerSyncedVer = { sltv: -1, oneplay: -1, vodafone: -1 };
+const epgSearchVer = { sltv: 0, oneplay: 0, vodafone: 0, sweettv: 0 };
+const epgWorkerSyncedVer = { sltv: -1, oneplay: -1, vodafone: -1, sweettv: -1 };
 let epgSearchWorker = null;
 let epgSearchJobId = 0;
 let epgSearchDoneCb = null;
@@ -2758,16 +2911,27 @@ function renderStations() {
     const prog = !bar ? '' : (li.start
       ? '<div class="progRow"><span>' + li.start + '</span>' + bar + '</div>'
       : bar);
+    const fltPinned = !!(window.__fltApi && window.__fltApi.isPinned(st, curSrc));
+    const fltSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2" y1="4" x2="14" y2="4"/><circle cx="5.5" cy="4" r="1.6" fill="currentColor"/><line x1="2" y1="8" x2="14" y2="8"/><circle cx="10.5" cy="8" r="1.6" fill="currentColor"/><line x1="2" y1="12" x2="14" y2="12"/><circle cx="7" cy="12" r="1.6" fill="currentColor"/></svg>';
     r.innerHTML = stIcon(st) +
       '<div class="stMid"><div class="stName">' + st.name + lock +
       ' <span class="star ' + (fav ? 'on' : '') + '" title="oblíbená">' + (fav ? '★' : '☆') + '</span></div>' +
-      (li.now ? '<div class="stNow">' + li.now + '</div>' : '') + prog + '</div>';
+      (li.now ? '<div class="stNow">' + li.now + '</div>' : '') + prog + '</div>' +
+      '<button type="button" class="stFltPin' + (fltPinned ? ' on' : '') + '" title="' + (fltPinned ? t('fltUnpinTip') : t('fltPinTip')) + '">' + fltSvg + '</button>';
     if (st.logo) trimLogo(st.logo, r.querySelector('.stIco img'));
     r.querySelector('.star').onclick = (ev) => {
       ev.stopPropagation();
       favToggle(st);
       renderFavs(); renderStations();
       log((fav ? '☆ odebráno z oblíbených: ' : '★ oblíbená: ') + st.name);
+    };
+    const pinBtn = r.querySelector('.stFltPin');
+    if (pinBtn) pinBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (!window.__fltApi) return;
+      const nowPinned = window.__fltApi.togglePin(st, curSrc);
+      renderStations();
+      log((nowPinned ? '📌 obrazový filtr připnut ke stanici: ' : '📌 obrazový filtr odepnut od stanice: ') + st.name);
     };
     r.onmouseenter = () => scheduleEpgPop(r, st);
     r.onmouseleave = () => hideEpgPopSoon();
@@ -2821,7 +2985,7 @@ function epgAvailable(r) {
     const rows = epgRowsFor(st);
     return !!(rows && rows.length > 0);
   }
-  return Object.keys(epgBySrc.sltv).length > 0 || Object.keys(epgBySrc.oneplay).length > 0 || Object.keys(epgBySrc.vodafone).length > 0;
+  return SRC_IDS.some((s) => Object.keys(epgBySrc[s] || {}).length > 0);
 }
 function planNext(key, r) {
   const target = reminders[key] || r;
@@ -2895,7 +3059,7 @@ function renderReminders() {
     const r = reminders[k];
     const old = r.e2 && r.e2 <= Date.now();
     const stName = (() => {
-      for (const src of ['sltv', 'oneplay', 'vodafone']) {
+      for (const src of SRC_IDS) {
         const f = (liveChannels[src] || []).find((s) => chanKeyOf(s) === r.chan);
         if (f) return f.name;
       }
@@ -3037,6 +3201,32 @@ async function applySelection(quiet = true) {
       return;
     }
   }
+  if (st.swId) {
+    try {
+      const m = await sweetOpenStream(st, null, true);
+      if (!m || !m.url) throw new Error('Žádný přehratelný stream.');
+      st.streamUrl = m.url;
+      st._urlAt = Date.now();
+      st.drm = m.drm || null;
+      st.streamScheme = m.scheme || null;
+      persistCache();
+      renderStations(); renderStage();
+      sweetLoadChannelEpg(st).then((n) => { if (n > 0) renderStage(); }).catch(() => {});
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (/access|forbidden|403|not.?available|tariff|subscrib/i.test(msg)) {
+        st.locked = true; st.noAccess = true; persistCache();
+      }
+      if (prevName && prevName !== st.name) {
+        const pi = channels().findIndex((s) => s.name === prevName);
+        if (pi >= 0) { selIdx = pi; selBySrc[curSrc] = prevName; }
+      }
+      renderFavs(); renderStations(); renderStage();
+      if (!quiet) toast(t('streamLoadErr') + msg);
+      log('sweettv play: ' + msg);
+      return;
+    }
+  }
   if (gen !== playGen) return;
   wantPlay = true;
   playStation(st, quiet); persistSoon();
@@ -3064,6 +3254,7 @@ async function logoutSource(id) {
   if (id === 'sltv') { epgBySrc.sltv = {}; invalidateEpgSearch('sltv'); }
   if (id === 'oneplay') { epgBySrc.oneplay = {}; invalidateEpgSearch('oneplay'); }
   if (id === 'vodafone') { epgBySrc.vodafone = {}; vtvResetSession(); invalidateEpgSearch('vodafone'); }
+  if (id === 'sweettv') { epgBySrc.sweettv = {}; sweetLogoutRemote().catch(() => {}); invalidateEpgSearch('sweettv'); }
   if (id === curSrc) { selIdx = 0; wantPlay = false; renderIdle(); }
   try { await vaultClear(id + '.'); } catch (e) { log('trezor: ' + e); }
   persistSoon(); persistCache();
@@ -3122,6 +3313,17 @@ async function fetchStreamUrl(st) {
         st._urlAt = Date.now();
         st._vtvPlay = m;
         st.drm = m.clearContent ? null : { ssm: true, token: m.drmToken || '' };
+        return m.url;
+      }
+      return null;
+    }
+    if (st.swId) {
+      const m = await sweetOpenStream(st, null, false);
+      if (m && m.url) {
+        st.streamUrl = m.url;
+        st._urlAt = Date.now();
+        st.drm = m.drm || null;
+        st.streamScheme = m.scheme || null;
         return m.url;
       }
       return null;
@@ -3251,6 +3453,7 @@ function showProgDetail(row, st, vis, idx) {
   const ph = pop.offsetHeight || 300;
   pop.style.top = Math.max(8, Math.min(r.top - 30, window.innerHeight - ph - 8)) + 'px';
 }
+const PANEL_HIDE_MS = 350;
 function scheduleClose() {
   hideProgDetail();
   if (!currentStation() && document.body.classList.contains('rightOpen') && !document.body.classList.contains('leftOpen')) return; // pripnute vpravo
@@ -3258,58 +3461,82 @@ function scheduleClose() {
   hideT = setTimeout(() => {
     if (!currentStation()) { document.body.classList.remove('leftOpen'); return; }
     document.body.classList.remove('rightOpen', 'leftOpen');
-  }, 350);
+  }, PANEL_HIDE_MS);
 }
-let lastMX = -1; // posledni znama poloha mysi (pro rozhodnuti po startu)
-let bottomHideT = null, topHideT = null;
+let lastMX = -1, lastMY = -1; // posledni znama poloha mysi (pro rozhodnuti po startu a hover)
+let bottomHideT = null, topHideT = null, stageHoverT = null;
 function scheduleBottomClose() {
   if (bottomHideT) return;
-  bottomHideT = setTimeout(() => { bottomHideT = null; document.body.classList.remove('bottomOpen'); }, 350);
+  bottomHideT = setTimeout(() => { bottomHideT = null; document.body.classList.remove('bottomOpen'); }, PANEL_HIDE_MS);
 }
 function cancelBottomClose() {
   if (bottomHideT) { clearTimeout(bottomHideT); bottomHideT = null; }
 }
 function scheduleTopClose() {
   if (topHideT) return;
-  topHideT = setTimeout(() => { topHideT = null; document.body.classList.remove('topOpen'); }, 350);
+  topHideT = setTimeout(() => { topHideT = null; document.body.classList.remove('topOpen'); }, PANEL_HIDE_MS);
 }
 function cancelTopClose() {
   if (topHideT) { clearTimeout(topHideT); topHideT = null; }
 }
-document.addEventListener('mousemove', (e) => {
-  lastMX = e.clientX;
-  if (e.clientX >= window.innerWidth - 24) { clearTimeout(hideT); document.body.classList.add('rightOpen'); }
-  // Levy panel jen kdyz je pro stanici program a na zdroji nebezi zive nahravani.
-  else if (e.clientX <= 24 && !isLiveRec(curSrc) && currentStation() && epgRowsFor(currentStation()).length) {
-    clearTimeout(hideT);
-    const wasOpen = document.body.classList.contains('leftOpen');
-    document.body.classList.add('leftOpen');
-    const st = currentStation();
-    if (!wasOpen && st && renderEpg._openedFor !== st.name) {
-      renderEpg._openedFor = st.name;
-      const epgEl = document.getElementById('epg');
-      const curEl = epgEl && epgEl.querySelector('.ep.now');
-      if (epgEl && curEl) {
-        epgEl.scrollTop = Math.max(0, curEl.offsetTop - epgEl.offsetTop - (epgEl.clientHeight / 2) + (curEl.offsetHeight / 2));
-      }
+function cancelStageHover() {
+  if (stageHoverT) { clearTimeout(stageHoverT); stageHoverT = null; }
+}
+function openLeftPanel() {
+  if (isLiveRec(curSrc) || !currentStation() || !epgRowsFor(currentStation()).length) return;
+  clearTimeout(hideT);
+  const wasOpen = document.body.classList.contains('leftOpen');
+  document.body.classList.add('leftOpen');
+  const st = currentStation();
+  if (!wasOpen && st && renderEpg._openedFor !== st.name) {
+    renderEpg._openedFor = st.name;
+    const epgEl = document.getElementById('epg');
+    const curEl = epgEl && epgEl.querySelector('.ep.now');
+    if (epgEl && curEl) {
+      epgEl.scrollTop = Math.max(0, curEl.offsetTop - epgEl.offsetTop - (epgEl.clientHeight / 2) + (curEl.offsetHeight / 2));
     }
   }
+}
+document.addEventListener('mousemove', (e) => {
+  const moved = e.clientX !== lastMX || e.clientY !== lastMY;
+  lastMX = e.clientX;
+  lastMY = e.clientY;
+  const st = currentStation();
+  const inStream = !draggingWin && !(e.target && e.target.closest && e.target.closest('#panelR, #panelL, #panelT, #panelB, #epgPop, #helpPop, #epgNotifyStack, #loginModal, .protoModal'));
+  const anyHover = hoverPanels.top || hoverPanels.bottom || hoverPanels.left || hoverPanels.right;
+  if (moved && inStream && anyHover) {
+    if (hoverPanels.right) { clearTimeout(hideT); document.body.classList.add('rightOpen'); }
+    if (hoverPanels.left) openLeftPanel();
+    if (hoverPanels.top) { cancelTopClose(); document.body.classList.add('topOpen'); }
+    if (hoverPanels.bottom && st) { cancelBottomClose(); updateBottomClock(); renderBottomBar(st); document.body.classList.add('bottomOpen'); }
+    cancelStageHover();
+    stageHoverT = setTimeout(() => {
+      stageHoverT = null;
+      const over = (sel) => { const el = document.querySelector(sel); return !!(el && el.matches(':hover')); };
+      if (hoverPanels.top && !over('#panelT') && lastMY > 24) document.body.classList.remove('topOpen');
+      if (hoverPanels.bottom && !over('#panelB') && lastMY < window.innerHeight - 24) document.body.classList.remove('bottomOpen');
+      if (hoverPanels.left && !over('#panelL') && !over('#epgPop') && lastMX > 24) { hideProgDetail(); document.body.classList.remove('leftOpen'); }
+      if (hoverPanels.right && currentStation() && !over('#panelR') && !over('#epgPop') && lastMX < window.innerWidth - 24) { hideEpgPop(); document.body.classList.remove('rightOpen'); }
+    }, PANEL_HIDE_MS);
+  }
+  if (e.clientX >= window.innerWidth - 24) { clearTimeout(hideT); document.body.classList.add('rightOpen'); }
+  // Levy panel jen kdyz je pro stanici program a na zdroji nebezi zive nahravani.
+  else if (e.clientX <= 24) openLeftPanel();
   // Horni lista s obrazovymi filtry.
   if (e.clientY <= 24 && e.clientX > 60 && e.clientX < window.innerWidth - 60) {
     cancelTopClose(); document.body.classList.add('topOpen');
-  } else if (document.body.classList.contains('topOpen')) {
+  } else if (document.body.classList.contains('topOpen') && !(inStream && hoverPanels.top && stageHoverT)) {
     const pt = document.getElementById('panelT');
     const h = pt ? pt.offsetHeight : 150;
     if (e.clientY <= h + 8) cancelTopClose();
     else scheduleTopClose();
   }
   // Dolni lista s informacemi o bezicim poradu: drzi se otevrena v cele sve vysce bez ohledu na osu X.
-  const st = currentStation();
   if (st) {
     if (e.clientY >= window.innerHeight - 24) {
       cancelBottomClose(); updateBottomClock(); renderBottomBar(st);
       document.body.classList.add('bottomOpen');
-    } else if (document.body.classList.contains('bottomOpen')) {
+    } else if (document.body.classList.contains('bottomOpen') && !(inStream && hoverPanels.bottom && stageHoverT)) {
       const pb = document.getElementById('panelB'), tab = document.getElementById('nbClockTab');
       const h = (pb ? pb.offsetHeight : 130) + (tab ? tab.offsetHeight : 28);
       if (e.clientY >= window.innerHeight - h) cancelBottomClose();
@@ -3318,7 +3545,7 @@ document.addEventListener('mousemove', (e) => {
   }
 });
 document.addEventListener('mouseleave', () => {
-  cancelBottomClose(); cancelTopClose();
+  cancelStageHover(); cancelBottomClose(); cancelTopClose();
   document.body.classList.remove('bottomOpen', 'topOpen');
 });
 
@@ -3335,8 +3562,67 @@ document.addEventListener('mouseleave', () => {
     grainOv.style.backgroundSize = '128px 128px';
   }
   const DEF = { bright: 100, cont: 100, sat: 100, warm: 0, tone: 0, noise: 0, grain: 0, vig: 0, cas: 0, up: 0, auto: 0, bypass: false, profile: '' };
-  let flt = { ...DEF };
-  try { const s = JSON.parse(localStorage.getItem('tv_video_flt') || 'null'); if (s) flt = { ...DEF, ...s }; } catch {}
+  let defaultFlt = { ...DEF };
+  try { const s = JSON.parse(localStorage.getItem('tv_video_flt') || 'null'); if (s) defaultFlt = { ...DEF, ...s }; } catch {}
+  let pinnedFlt = {};
+  try { const sp = JSON.parse(localStorage.getItem('tv_pinned_flt') || 'null'); if (sp && typeof sp === 'object' && !Array.isArray(sp)) pinnedFlt = sp; } catch {}
+  let flt = { ...defaultFlt };
+  const stFltKey = (st, src) => (st ? ((src || curSrc) + '|' + favKey(st)) : null);
+  const activeFltKey = () => stFltKey(currentStation(), curSrc);
+  function savePinned() {
+    try { localStorage.setItem('tv_pinned_flt', JSON.stringify(pinnedFlt)); } catch {}
+    storeSet('videoFltPinned', pinnedFlt).catch(() => {});
+  }
+  function updatePinBadge() {
+    const b = document.getElementById('ptPinBadge');
+    if (!b) return;
+    const st = currentStation();
+    const k = stFltKey(st, curSrc);
+    const isPinned = !!(k && pinnedFlt[k]);
+    b.classList.toggle('on', isPinned);
+    if (isPinned && st) {
+      b.textContent = '📌 ' + st.name;
+      b.title = t('fltUnpinTip');
+    } else {
+      b.textContent = '';
+      b.title = '';
+    }
+  }
+  let lastSyncedKey = undefined;
+  function syncStationFilter(force = false) {
+    const k = activeFltKey();
+    const isPinned = !!(k && pinnedFlt[k]);
+    const sig = (k || '') + '|' + (isPinned ? '1' : '0');
+    if (!force && sig === lastSyncedKey) { updatePinBadge(); return; }
+    lastSyncedKey = sig;
+    flt = isPinned ? { ...DEF, ...pinnedFlt[k] } : { ...DEF, ...defaultFlt };
+    applyFlt(false);
+    renderProfiles(resolveActiveProfile());
+    updatePinBadge();
+  }
+  window.__fltApi = {
+    sync: () => syncStationFilter(false),
+    isPinned: (st, src) => {
+      const k = stFltKey(st, src);
+      return !!(k && pinnedFlt[k]);
+    },
+    togglePin: (st, src) => {
+      const k = stFltKey(st, src);
+      if (!k) return false;
+      const isCur = k === activeFltKey();
+      if (pinnedFlt[k]) {
+        delete pinnedFlt[k];
+        savePinned();
+        if (isCur) syncStationFilter(true);
+        else updatePinBadge();
+        return false;
+      }
+      pinnedFlt[k] = { ...flt };
+      savePinned();
+      if (isCur) { lastSyncedKey = k + '|1'; updatePinBadge(); }
+      return true;
+    },
+  };
   const BUILTIN = {
     standardEnhanced: { key: 'presetStandardEnhanced', bright: 105, cont: 95, sat: 95, warm: 0, tone: 15, noise: 2, grain: 5, vig: 0, cas: 2, up: 1, auto: 1 },
     cinema: { key: 'presetCinema', bright: 95, cont: 115, sat: 92, warm: 8, tone: 25, noise: 8, grain: 0, vig: 35, cas: 0, up: 0, auto: 0 },
@@ -3547,8 +3833,16 @@ document.addEventListener('mouseleave', () => {
     } catch {}
   }, 250);
   function saveFlt() {
-    try { localStorage.setItem('tv_video_flt', JSON.stringify(flt)); } catch {}
-    storeSet('videoFlt', flt).catch(() => {});
+    const k = activeFltKey();
+    if (k && pinnedFlt[k]) {
+      pinnedFlt[k] = { ...flt };
+      savePinned();
+    } else {
+      defaultFlt = { ...flt };
+      try { localStorage.setItem('tv_video_flt', JSON.stringify(defaultFlt)); } catch {}
+      storeSet('videoFlt', defaultFlt).catch(() => {});
+    }
+    updatePinBadge();
   }
   function applyFlt(persist = true) {
     if (!flt.auto) { autoB = 1.0; autoC = 1.0; }
@@ -3677,8 +3971,14 @@ document.addEventListener('mouseleave', () => {
   video.addEventListener('loadeddata', kickGl);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) kickGl(); });
   applyFlt(false);
-  storeGet('videoFlt').then((v) => {
-    if (v && typeof v === 'object') { flt = { ...DEF, ...v }; applyFlt(false); renderProfiles(resolveActiveProfile()); }
+  Promise.all([
+    storeGet('videoFlt').catch(() => null),
+    storeGet('videoFltPinned').catch(() => null),
+  ]).then(([v, pv]) => {
+    if (v && typeof v === 'object') defaultFlt = { ...DEF, ...v };
+    if (pv && typeof pv === 'object' && !Array.isArray(pv)) pinnedFlt = pv;
+    syncStationFilter(true);
+    renderStations();
   }).catch(() => {});
 })();
 
@@ -3752,9 +4052,11 @@ $('#panelL').addEventListener('mouseleave', scheduleClose);
 // Mys rychle opustila okno/monitor: zadne mouseleave panelu neprijde, tak je zavrit rovnou.
 function closeAllPanels() {
   clearTimeout(hideT);
+  cancelStageHover();
   cancelBottomClose();
-  if (!currentStation()) { document.body.classList.remove('leftOpen', 'bottomOpen'); }
-  else document.body.classList.remove('rightOpen', 'leftOpen', 'bottomOpen');
+  cancelTopClose();
+  if (!currentStation()) { document.body.classList.remove('leftOpen', 'bottomOpen', 'topOpen'); }
+  else document.body.classList.remove('rightOpen', 'leftOpen', 'bottomOpen', 'topOpen');
   hideEpgPop();
 }
 document.documentElement.addEventListener('mouseleave', closeAllPanels);
@@ -5132,11 +5434,324 @@ async function vtvSilentLogin(loadData = true) {
   return true;
 }
 
+// ---------- SWEET.TV API (api.sweet.tv JSON gRPC-gateway pres Rust backend) ----------
+let sweetEpgFetchedAt = 0;
+let sweetEpgInFlight = null;
+let sweetActiveStreamId = null;
+let sweetHeartbeatTimer = null;
+const sweetChanEpgAt = new Map();
+
+async function sweetUuid() {
+  let u = await storeGet('sweetUuid');
+  if (typeof u === 'string' && u.length >= 16) return u;
+  u = (crypto && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
+  await storeSet('sweetUuid', u);
+  return u;
+}
+
+async function sweetMac() {
+  let m = await storeGet('sweetMac');
+  if (typeof m === 'string' && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) return m;
+  const bytes = new Uint8Array(6);
+  if (crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[0] = (bytes[0] & 0xfe) | 0x02; // locally administered unicast
+  m = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(':');
+  await storeSet('sweetMac', m);
+  return m;
+}
+
+async function sweetDevice() {
+  return buildSweetDevicePayload(await sweetUuid(), await sweetMac());
+}
+
+async function sweetCall(path, payload, token = null) {
+  if (!invoke) throw new Error('SWEET.TV vyžaduje desktopovou aplikaci.');
+  const lang = getLang() === 'en' ? 'en' : 'cs';
+  const res = await invoke('sweettv_post', {
+    path,
+    body: JSON.stringify(payload || {}),
+    token: token || null,
+    lang,
+  });
+  if (!res || typeof res !== 'object') throw new Error('SWEET.TV: prázdná odpověď');
+  if (res.status >= 400) {
+    const msg = (res.body && typeof res.body === 'object' && (res.body.message || res.body.result || res.body.status)) || ('HTTP ' + res.status);
+    throw new Error('SWEET.TV: ' + msg);
+  }
+  return res.body;
+}
+
+async function sweetSaveTokens(auth) {
+  const expiresAt = Date.now() + Math.max(60, auth.expiresIn) * 1000;
+  await vaultSet('sweettv.accessToken', auth.accessToken);
+  if (auth.refreshToken) await vaultSet('sweettv.refreshToken', auth.refreshToken);
+  await vaultSet('sweettv.expiresAt', String(expiresAt));
+  return auth.accessToken;
+}
+
+async function sweetStartPairing() {
+  const body = await sweetCall('SigninService/Start.json', { device: await sweetDevice() });
+  return parseSweetStartResponse(body);
+}
+
+async function sweetCheckPairing(authCode) {
+  const body = await sweetCall('SigninService/GetStatus.json', { auth_code: String(authCode) });
+  return parseSweetStatusResponse(body);
+}
+
+async function sweetToken(forceRefresh = false) {
+  const curTok = await vaultGet('sweettv.accessToken');
+  const expAt = Number(await vaultGet('sweettv.expiresAt')) || 0;
+  // Obnovit preventivne 2 minuty pred expiraci.
+  if (!forceRefresh && curTok && expAt > Date.now() + 120000) return curTok;
+
+  const refTok = await vaultGet('sweettv.refreshToken');
+  if (!refTok) throw new Error('SWEET.TV: zařízení není spárováno');
+  const body = await sweetCall('AuthenticationService/Token.json', {
+    device: await sweetDevice(),
+    refresh_token: refTok,
+  });
+  const auth = parseSweetAuthResponse(body);
+  return await sweetSaveTokens(auth);
+}
+
+async function sweetAuthedCall(path, payload) {
+  let tok = await sweetToken(false);
+  let body = await sweetCall(path, payload, tok);
+  if (body && typeof body === 'object' && (body.status === 'NoAuth' || body.result === 'NoAuth')) {
+    tok = await sweetToken(true);
+    body = await sweetCall(path, payload, tok);
+  }
+  return body;
+}
+
+function sweetEpgFresh() {
+  return sweetEpgFetchedAt > 0 && (Date.now() - sweetEpgFetchedAt) < 12 * 60 * 1000 && Object.keys(epgBySrc.sweettv).length > 0;
+}
+
+async function sweetLoadChannelsAndEpg(force = false) {
+  if (!force && sweetEpgFresh() && liveChannels.sweettv.length) return Object.keys(epgBySrc.sweettv).length;
+  if (sweetEpgInFlight) return await sweetEpgInFlight;
+  sweetEpgInFlight = (async () => {
+    const body = await sweetAuthedCall('TvService/GetChannels.json', {
+      need_epg: true,
+      need_list: true,
+      need_categories: true,
+      need_offsets: false,
+      need_hash: false,
+      need_icons: false,
+      need_big_icons: false,
+      epg_limit_prev: 30,
+      epg_limit_next: 120,
+      epg_current_time: Math.floor(Date.now() / 1000),
+    });
+    const parsed = parseSweetChannelsResponse(body);
+    if (parsed.channels.length) {
+      // Zachovat jiz vyresene runtime streamUrl/drm u existujicich stanic, aby refresh nerozbil prehravani.
+      const prevById = new Map((liveChannels.sweettv || []).map((s) => [s.swId, s]));
+      for (const ch of parsed.channels) {
+        const prev = prevById.get(ch.swId);
+        if (prev && prev.streamUrl) {
+          ch.streamUrl = prev.streamUrl;
+          ch._urlAt = prev._urlAt;
+          ch.drm = prev.drm;
+          ch.streamScheme = prev.streamScheme;
+        }
+      }
+      liveChannels.sweettv = parsed.channels;
+    }
+    const epgKeys = Object.keys(parsed.epgByChannel);
+    if (epgKeys.length) {
+      for (const k of epgKeys) {
+        // Pokud uz mame hlubsi per-channel EPG, sloucit podle s (neztratit historii).
+        const existing = epgBySrc.sweettv[k];
+        if (existing && existing.length > parsed.epgByChannel[k].length) {
+          const map = new Map(existing.map((r) => [r.s, r]));
+          for (const r of parsed.epgByChannel[k]) map.set(r.s, r);
+          epgBySrc.sweettv[k] = [...map.values()].sort((a, b) => a.s - b.s);
+        } else {
+          epgBySrc.sweettv[k] = parsed.epgByChannel[k];
+        }
+      }
+      sweetEpgFetchedAt = Date.now();
+      invalidateEpgSearch('sweettv');
+      scanEpgWatches();
+    }
+    return epgKeys.length;
+  })().finally(() => { sweetEpgInFlight = null; });
+  return await sweetEpgInFlight;
+}
+
+async function sweetLoadChannelEpg(st) {
+  if (!st || !st.swId || !authMeta.sweettv || !authMeta.sweettv.logged) return 0;
+  const last = sweetChanEpgAt.get(st.swId) || 0;
+  if (Date.now() - last < 15 * 60 * 1000) return 0;
+  sweetChanEpgAt.set(st.swId, Date.now());
+  try {
+    const body = await sweetAuthedCall('TvService/GetChannels.json', {
+      channels: [Number(st.swId)],
+      need_epg: true,
+      need_list: true,
+      need_categories: false,
+      need_offsets: false,
+      need_hash: false,
+      need_icons: false,
+      need_big_icons: false,
+      epg_limit_prev: 150,
+      epg_limit_next: 150,
+      epg_current_time: Math.floor(Date.now() / 1000),
+    });
+    const ch = Array.isArray(body?.list) ? body.list[0] : null;
+    if (!ch || !Array.isArray(ch.epg)) return 0;
+    const rows = parseSweetEpgList(ch.epg, Boolean(ch.catchup && ch.available !== false));
+    if (rows.length) {
+      epgBySrc.sweettv[st.swId] = rows;
+      invalidateEpgSearch('sweettv');
+      return rows.length;
+    }
+  } catch (e) {
+    log('SWEET.TV detail EPG (' + st.name + '): ' + (e?.message || e));
+  }
+  return 0;
+}
+
+async function sweetCloseActiveStream() {
+  if (sweetHeartbeatTimer) { clearInterval(sweetHeartbeatTimer); sweetHeartbeatTimer = null; }
+  const sid = sweetActiveStreamId;
+  sweetActiveStreamId = null;
+  if (!sid) return;
+  try {
+    const tok = await vaultGet('sweettv.accessToken');
+    if (tok) await sweetCall('TvService/CloseStream.json', { stream_id: Number(sid) }, tok);
+  } catch {}
+}
+
+function sweetStartHeartbeat(streamId) {
+  if (sweetHeartbeatTimer) { clearInterval(sweetHeartbeatTimer); sweetHeartbeatTimer = null; }
+  if (!streamId) return;
+  sweetHeartbeatTimer = setInterval(async () => {
+    if (sweetActiveStreamId !== streamId) return;
+    try {
+      await sweetAuthedCall('TvService/UpdateStream.json', { stream_id: Number(streamId) });
+    } catch (e) {
+      log('SWEET.TV heartbeat: ' + (e?.message || e), 'WARN');
+    }
+  }, 60 * 1000);
+}
+
+async function sweetFetchText(url) {
+  try {
+    const r = await fetch(url);
+    if (r.ok) return await r.text();
+  } catch {}
+  if (invoke) return await invoke('http_get', { url, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
+  return '';
+}
+
+async function sweetLoadThumbsFromMaster(st, masterText, baseUrl, progId) {
+  if (!st || !masterText) return 0;
+  const imgStream = parseHlsImageStreamUrl(masterText, baseUrl);
+  if (!imgStream || !imgStream.url) return 0;
+  const plText = await sweetFetchText(imgStream.url);
+  const items = parseHlsThumbPlaylist(plText, imgStream.url);
+  if (items.length) {
+    let streamStartMs = Number.isFinite(st._swStreamStartMs) ? st._swStreamStartMs : null;
+    if (items[0].pdtMs == null) {
+      const firstStreamUrl = parseHlsFirstStreamUrl(masterText, baseUrl);
+      if (firstStreamUrl) {
+        const vPl = await sweetFetchText(firstStreamUrl).catch(() => '');
+        const pdt = parseHlsStartPdtMs(vPl);
+        if (Number.isFinite(pdt)) streamStartMs = pdt;
+      }
+    }
+    st._swThumbs = { progId: progId || 'live', items, streamStartMs };
+    log('SWEET.TV náhledy: ' + items.length + '× (' + items[0].cols + 'x' + items[0].rows + ', pdt=' + (items[0].pdtMs != null ? 'yes' : 'no') + (streamStartMs ? ', start=' + fmtHms(streamStartMs) : '') + ')');
+  }
+  return items.length;
+}
+
+async function sweetEnsureThumbs(st, p) {
+  if (!st || !st.swId || !p || !p.id) return 0;
+  const progId = String(p.id);
+  if (st._swThumbs && st._swThumbs.progId === progId && st._swThumbs.items?.length) return st._swThumbs.items.length;
+  if (st._swThumbsPending === progId || st._swThumbsMiss === progId) return 0;
+  st._swThumbsPending = progId;
+  try {
+    const m = await sweetOpenStream(st, progId, false);
+    if (!m || !m.url) { st._swThumbsMiss = progId; return 0; }
+    const master = await sweetFetchText(m.url);
+    const n = await sweetLoadThumbsFromMaster(st, master, m.url, progId);
+    if (!n) {
+      st._swThumbsMiss = progId;
+      log('SWEET.TV náhledy: manifest bez IMAGE-STREAM-INF (' + st.name + ')');
+    }
+    return n;
+  } catch (e) {
+    st._swThumbsMiss = progId;
+    log('SWEET.TV náhledy selhaly: ' + (e?.message || e), 'WARN');
+    return 0;
+  } finally {
+    if (st._swThumbsPending === progId) st._swThumbsPending = null;
+  }
+}
+
+async function sweetOpenStream(st, epgId = null, trackActive = true) {
+  if (!st || !st.swId) throw new Error('SWEET.TV: chybí ID kanálu');
+  if (trackActive) await sweetCloseActiveStream();
+  const req = {
+    without_auth: true,
+    channel_id: Number(st.swId),
+    multistream: true,
+  };
+  if (epgId != null && epgId !== '') req.epg_id = Number(epgId);
+  const body = await sweetAuthedCall('TvService/OpenStream.json', req);
+  const parsed = parseSweetOpenStreamResponse(body);
+  if (trackActive && parsed.streamId) {
+    sweetActiveStreamId = parsed.streamId;
+    sweetStartHeartbeat(parsed.streamId);
+  }
+  return parsed;
+}
+
+async function sweetLogoutRemote() {
+  await sweetCloseActiveStream();
+  sweetEpgFetchedAt = 0;
+  sweetChanEpgAt.clear();
+  try {
+    const refTok = await vaultGet('sweettv.refreshToken');
+    const tok = await vaultGet('sweettv.accessToken');
+    if (refTok) await sweetCall('SigninService/Logout.json', { refresh_token: refTok }, tok);
+  } catch {}
+}
+
+window.addEventListener('beforeunload', () => { sweetCloseActiveStream().catch(() => {}); });
+
+async function sweetSilentLogin() {
+  const refTok = await vaultGet('sweettv.refreshToken');
+  const accTok = await vaultGet('sweettv.accessToken');
+  if (!refTok && !accTok) return false;
+  try {
+    await sweetToken(false);
+    await sweetLoadChannelsAndEpg(true);
+    authMeta.sweettv = { logged: true, updatedAt: Date.now() };
+    return true;
+  } catch (e) {
+    log('SWEET.TV silent login: ' + (e?.message || e));
+    return false;
+  }
+}
+
 // ---------- modalni prihlaseni: jmeno+heslo -> (profily) -> zpet ----------
 // SledovaniTV a Vodafone TV profily nemaji (jdou rovnou), Oneplay ukaze serverove profily.
 let loginFor = null;
-let connecting = { sltv: false, oneplay: false, vodafone: false };
-let connectingCount = { sltv: 0, oneplay: 0, vodafone: 0 };
+let connecting = { sltv: false, oneplay: false, vodafone: false, sweettv: false };
+let connectingCount = { sltv: 0, oneplay: 0, vodafone: 0, sweettv: 0 };
 async function withConnecting(id, fn) {
   connectingCount[id] = (connectingCount[id] || 0) + 1;
   connecting[id] = true; renderSources();
@@ -5148,23 +5763,109 @@ async function withConnecting(id, fn) {
 }
 const loginModal = () => $('#loginModal');
 function loginShowStep(name) {
-  for (const s of ['Creds', 'Profiles']) {
-    document.getElementById('loginStep' + s).style.display = s === name ? '' : 'none';
+  for (const s of ['Creds', 'Profiles', 'Code']) {
+    const el = document.getElementById('loginStep' + s);
+    if (el) el.style.display = s === name ? '' : 'none';
+  }
+}
+let sweetPairTimer = null;
+let sweetPairState = null; // { authCode, connectUrl, gen }
+let sweetPairGen = 0;
+function stopSweetPairing() {
+  sweetPairGen++;
+  if (sweetPairTimer) { clearTimeout(sweetPairTimer); sweetPairTimer = null; }
+  sweetPairState = null;
+}
+async function openExternalUrl(url) {
+  if (!url) return;
+  try {
+    if (invoke) { await invoke('open_external_url', { url }); return; }
+  } catch (e) { log('otevření odkazu selhalo: ' + (e?.message || e), 'WARN'); }
+  try { window.open(url, '_blank', 'noopener'); } catch {}
+}
+async function startSweetPairingUi() {
+  stopSweetPairing();
+  const gen = ++sweetPairGen;
+  const errBox = document.getElementById('pairErr');
+  const errTxt = document.getElementById('pairErrText');
+  const codeEl = document.getElementById('pairCodeVal');
+  const statusEl = document.getElementById('pairStatus');
+  if (errBox) errBox.classList.remove('on');
+  $('#pairTitle').textContent = t('pairTitle') + ' – SWEET.TV';
+  $('#pairSub').textContent = t('pairSub');
+  $('#btnOpenPairWeb').textContent = t('pairOpenWeb');
+  $('#btnCopyPairCode').textContent = t('pairCopy');
+  $('#btnNewPairCode').textContent = t('pairNewCode');
+  $('#btnCloseLogin3').textContent = t('btnCancel');
+  if (codeEl) codeEl.textContent = '······';
+  if (statusEl) statusEl.textContent = t('connecting');
+  try {
+    const p = await sweetStartPairing();
+    if (gen !== sweetPairGen) return;
+    sweetPairState = { ...p, gen };
+    if (codeEl) codeEl.textContent = p.authCode;
+    if (statusEl) statusEl.textContent = t('pairWaiting');
+    const poll = async () => {
+      if (gen !== sweetPairGen || !sweetPairState) return;
+      try {
+        const st = await sweetCheckPairing(p.authCode);
+        if (gen !== sweetPairGen) return;
+        if (st.state === 'completed' && st.auth) {
+          stopSweetPairing();
+          await withConnecting('sweettv', async () => {
+            await sweetSaveTokens(st.auth);
+            authMeta.sweettv = { logged: true, updatedAt: Date.now() };
+            await sweetLoadChannelsAndEpg(true);
+            await storeSet('authMeta', authMeta);
+            persistCache();
+            closeLoginModal();
+            if (curSrc !== 'sweettv') { curSrc = 'sweettv'; selIdx = 0; }
+            paused = false;
+            renderAll();
+            applySelection(false);
+            log('SWEET.TV přihlášeno (' + liveChannels.sweettv.length + ' kanálů)');
+          });
+          return;
+        }
+        if (st.state === 'expired') {
+          if (statusEl) statusEl.textContent = t('pairExpired');
+          return;
+        }
+      } catch (e) {
+        log('SWEET.TV párování poll: ' + (e?.message || e), 'WARN');
+      }
+      if (gen === sweetPairGen) sweetPairTimer = setTimeout(poll, 3000);
+    };
+    sweetPairTimer = setTimeout(poll, 3000);
+  } catch (e) {
+    if (gen !== sweetPairGen) return;
+    if (errTxt) errTxt.textContent = String(e?.message || e);
+    if (errBox) errBox.classList.add('on');
+    if (statusEl) statusEl.textContent = '';
+    log('SWEET.TV start párování selhal: ' + (e?.message || e));
   }
 }
 async function openLoginModal(id) {
   loginFor = id;
-  $('#loginTitle').textContent = 'Přihlášení – ' + srcOf(id).name;
+  if (id === 'sweettv') {
+    loginModal().classList.add('on');
+    loginShowStep('Code');
+    startSweetPairingUi();
+    return;
+  }
+  $('#loginTitle').textContent = t('loginTitle') + ' – ' + srcOf(id).name;
   $('#loginCredsText').innerHTML = id === 'sltv'
     ? 'Zadej e-mail a heslo <b>jednou</b>. Aplikace si spáruje zařízení a dál se přihlašuje sama.'
     : id === 'vodafone'
       ? 'Zadej jméno a heslo <b>jednou</b>. Údaje se bezpečně uloží do trezoru.'
-      : 'Zadej e-mail / O2 ID a heslo <b>jednou</b>. Pak vybereš profil; dál je vše automatické.';
+      : id === 'sweettv'
+        ? t('sweetCredsText')
+        : 'Zadej e-mail / O2 ID a heslo <b>jednou</b>. Pak vybereš profil; dál je vše automatické.';
   document.getElementById('loginErr').classList.remove('on');
   $('#loginPass').value = '';
   loginModal().classList.add('on');
-  if (id === 'vodafone') {
-    const user = await vaultGet('vodafone.username');
+  if (id === 'vodafone' || id === 'sweettv') {
+    const user = await vaultGet(id + '.username');
     $('#loginUser').value = user || '';
   }
   if (id === 'oneplay') {
@@ -5192,7 +5893,7 @@ async function openLoginModal(id) {
   loginShowStep('Creds');
   setTimeout(() => $('#loginUser').focus(), 50);
 }
-function closeLoginModal() { loginModal().classList.remove('on'); loginFor = null; pendingOneplay = null; }
+function closeLoginModal() { stopSweetPairing(); loginModal().classList.remove('on'); loginFor = null; pendingOneplay = null; }
 function showLoginError(msg) {
   document.getElementById('loginErrText').textContent = msg;
   document.getElementById('loginErr').classList.add('on');
@@ -5228,6 +5929,17 @@ $('#btnCloseLogin').onclick = closeLoginModal;
 document.getElementById('loginUser').addEventListener('input', () => document.getElementById('loginErr').classList.remove('on'));
 document.getElementById('loginPass').addEventListener('input', () => document.getElementById('loginErr').classList.remove('on'));
 $('#btnCloseLogin2').onclick = closeLoginModal;
+$('#btnCloseLogin3').onclick = closeLoginModal;
+$('#btnNewPairCode').onclick = () => startSweetPairingUi();
+$('#btnOpenPairWeb').onclick = () => { if (sweetPairState?.connectUrl) openExternalUrl(sweetPairState.connectUrl); };
+$('#btnCopyPairCode').onclick = async () => {
+  if (!sweetPairState?.authCode) return;
+  try {
+    await navigator.clipboard.writeText(sweetPairState.authCode);
+    $('#btnCopyPairCode').textContent = t('pairCopied');
+    setTimeout(() => { if (sweetPairState) $('#btnCopyPairCode').textContent = t('pairCopy'); }, 1500);
+  } catch {}
+};
 $('#btnBackToCreds').onclick = () => loginShowStep('Creds');
 $('#btnDoLogin').onclick = async () => {
   const id = loginFor;
@@ -5238,6 +5950,7 @@ $('#btnDoLogin').onclick = async () => {
     await withConnecting(id, async () => {
       if (id === 'sltv') await doSltvLogin(user, pass);
       else if (id === 'vodafone') await doVodafoneLogin(user, pass);
+      else if (id === 'sweettv') await doSweetTvLogin(user, pass);
       else await doOneplayLogin(user, pass);
     });
   } catch (e) {
@@ -5285,6 +5998,23 @@ async function doVodafoneLogin(user, pass) {
   applySelection(false);
   log('Vodafone TV přihlášeno (' + list.length + ' kanálů)');
 }
+async function doSweetTvLogin(user, pass) {
+  // Udaje patri do trezoru hned po stisku Prihlasit, pred samotnym loginem.
+  await vaultSet('sweettv.username', user);
+  await vaultSet('sweettv.password', pass);
+  log('přihlašuji SWEET.TV…');
+  await sweetBeginLogin(user, pass);
+  authMeta.sweettv = { logged: true, updatedAt: Date.now() };
+  await sweetLoadChannelsAndEpg(true);
+  await storeSet('authMeta', authMeta);
+  persistCache();
+  closeLoginModal();
+  if (curSrc !== 'sweettv') { curSrc = 'sweettv'; selIdx = 0; }
+  paused = false;
+  renderAll();
+  applySelection(false);
+  log('SWEET.TV přihlášeno (' + liveChannels.sweettv.length + ' kanálů)');
+}
 // Jednorazova migrace: co drive skoncilo v docasnem localStorage fallbacku,
 // presun do opraveneho Rust trezoru a fallback vycisti.
 async function migrateVault() {
@@ -5313,8 +6043,9 @@ function snapshotState() {
     station: currentStation() ? currentStation().name : null,
     selBySrc: selBySrc && typeof selBySrc === 'object' ? { ...selBySrc } : {},
     paused: paused === true,
-    favBySrc: { sltv: [...(favBySrc.sltv || [])], oneplay: [...(favBySrc.oneplay || [])], vodafone: [...(favBySrc.vodafone || [])] },
+    favBySrc: { sltv: [...(favBySrc.sltv || [])], oneplay: [...(favBySrc.oneplay || [])], vodafone: [...(favBySrc.vodafone || [])], sweettv: [...(favBySrc.sweettv || [])] },
     srcCollapsed: srcCollapsed === true,
+    hoverPanels: { top: !!hoverPanels.top, bottom: !!hoverPanels.bottom, left: !!hoverPanels.left, right: !!hoverPanels.right },
     vol: Math.max(0, Math.min(100, Math.round(appVol))),
     muted: appMuted === true,
     reminders: { ...reminders },
@@ -5344,6 +6075,7 @@ function slimChannel(st) {
   return {
     eid: st.eid || null, opId: st.opId || null,
     vfId: st.vfId || null, vfEpgId: st.vfEpgId || null, vfFileId: st.vfFileId || null, vfFileType: st.vfFileType || null,
+    swId: st.swId || null,
     timeshift: st.timeshift || 0,
     name: st.name, ini: st.ini, color: st.color,
     logo: st.logo || null, locked: !!st.locked, noAccess: !!st.noAccess, order: st.order || 0,
@@ -5410,6 +6142,16 @@ async function restore() {
   // Sbaleni zdroju a hlasitost: trvale stavy jako vsechno ostatni.
   srcCollapsed = (await storeGet('srcCollapsed')) === true;
   syncSrcCollapsed();
+  const savedHoverPanels = await storeGet('hoverPanels');
+  if (savedHoverPanels && typeof savedHoverPanels === 'object') {
+    hoverPanels = {
+      top: savedHoverPanels.top === true,
+      bottom: savedHoverPanels.bottom === true,
+      left: savedHoverPanels.left === true,
+      right: savedHoverPanels.right === true,
+    };
+  }
+  syncHoverPanelsUi();
   appVol = Math.max(0, Math.min(100, +(await storeGet('vol')) || 80));
   appMuted = (await storeGet('muted')) === true;
   applyVol();
@@ -5428,10 +6170,11 @@ async function restore() {
   checkSnoozedWatches();
   persistSoon(); // prepsat pripadne poskozeny soubor cistymi hodnotami
   authMeta = await storeGet('authMeta');
-  if (!authMeta || typeof authMeta !== 'object' || Array.isArray(authMeta)) authMeta = { sltv: null, oneplay: null, vodafone: null };
+  if (!authMeta || typeof authMeta !== 'object' || Array.isArray(authMeta)) authMeta = { sltv: null, oneplay: null, vodafone: null, sweettv: null };
   else {
-    for (const k of ['sltv', 'oneplay', 'vodafone']) {
+    for (const k of SRC_IDS) {
       if (authMeta[k] !== null && authMeta[k] !== undefined && typeof authMeta[k] !== 'object') authMeta[k] = null;
+      if (!(k in authMeta)) authMeta[k] = null;
     }
   }
   const cache = await storeGet('chanCache');
@@ -5442,7 +6185,8 @@ async function restore() {
   else if (chan.sltv?.length) log('cache bez eid zahozena, nacte se cerstve');
   if (Array.isArray(chan.oneplay) && chan.oneplay.length) liveChannels.oneplay = chan.oneplay;
   if (Array.isArray(chan.vodafone) && chan.vodafone.length && chan.vodafone[0].vfId) liveChannels.vodafone = chan.vodafone;
-  stripVolatileEpgs(liveChannels.sltv); stripVolatileEpgs(liveChannels.oneplay); stripVolatileEpgs(liveChannels.vodafone);
+  if (Array.isArray(chan.sweettv) && chan.sweettv.length && chan.sweettv[0].swId) liveChannels.sweettv = chan.sweettv;
+  stripVolatileEpgs(liveChannels.sltv); stripVolatileEpgs(liveChannels.oneplay); stripVolatileEpgs(liveChannels.vodafone); stripVolatileEpgs(liveChannels.sweettv);
   // Stara cache mela Oneplay loga v osekavajicim ctverci 256x256 — prepsat na siroky rozmer.
   for (const s of liveChannels.oneplay) {
     if (s && typeof s.logo === 'string' && s.logo.includes('r256x256n')) s.logo = s.logo.replace('r256x256n', 'r320x196n');
@@ -5451,12 +6195,13 @@ async function restore() {
     if (s && typeof s.logo === 'string') s.logo = normalizeKalturaLogoUrl(s.logo);
   }
   // Oblibene: novy per-source format, jinak migrace ze stareho pole jmen (prejmenovani stanic).
-  favBySrc = { sltv: [], oneplay: [], vodafone: [] };
+  favBySrc = { sltv: [], oneplay: [], vodafone: [], sweettv: [] };
   const storedFavs = await storeGet('favBySrc');
   const validFavs = storedFavs && typeof storedFavs === 'object' && ['sltv', 'oneplay'].every((s) => Array.isArray(storedFavs[s]) && storedFavs[s].every((x) => typeof x === 'string'));
   if (validFavs) {
     const vfFavs = Array.isArray(storedFavs.vodafone) ? storedFavs.vodafone.filter((x) => typeof x === 'string') : [];
-    favBySrc = { sltv: [...storedFavs.sltv], oneplay: [...storedFavs.oneplay], vodafone: vfFavs };
+    const swFavs = Array.isArray(storedFavs.sweettv) ? storedFavs.sweettv.filter((x) => typeof x === 'string') : [];
+    favBySrc = { sltv: [...storedFavs.sltv], oneplay: [...storedFavs.oneplay], vodafone: vfFavs, sweettv: swFavs };
     // Jednorazovy uklid stareho formatu po probehle migraci.
     storeGet('favs').then((v) => { if (v !== null && v !== undefined) storeDelete('favs').catch(() => {}); }).catch(() => {});
   }
@@ -5478,7 +6223,7 @@ async function restore() {
   async function maybeAutoplay(src) {
     if (autoplayed || curSrc !== src) return;
     const st = currentStation();
-    if (!st || (!st.streamUrl && !st.opId && !st.vfId)) return;
+    if (!st || (!st.streamUrl && !st.opId && !st.vfId && !st.swId)) return;
     // Pauza: nic nepoustet ani nemazat — obraz pripravi finalni boot blok (jinak by zustal sum).
     if (paused) return;
     autoplayed = true;
@@ -5601,7 +6346,27 @@ async function restore() {
   if (currentStation()) selBySrc[curSrc] = currentStation().name;
   bootSelIdx = selIdx; bootSrc = curSrc;
   renderAll(); // rychle ukazat cache, nez se dotahnou cerstva data
-  await Promise.all([bootSltv(), bootOneplay(), bootVodafone()]);
+  async function bootSweetTv() {
+    const hasTok = !!(await vaultGet('sweettv.refreshToken')) || !!(await vaultGet('sweettv.accessToken'));
+    if (!hasTok) {
+      if (authMeta.sweettv && authMeta.sweettv.credsOnly) authMeta.sweettv = null;
+      return;
+    }
+    const wasSwLogged = !!(authMeta.sweettv && authMeta.sweettv.logged);
+    try {
+      const ok = await withConnecting('sweettv', () => sweetSilentLogin());
+      if (ok) {
+        persistCache();
+        log('SWEET.TV: sezení obnoveno (' + liveChannels.sweettv.length + ' kanálů)');
+      } else if (wasSwLogged && !liveChannels.sweettv.length) {
+        log('SWEET.TV se tiše nepřihlásilo — spáruj zařízení tlačítkem Přihlásit.');
+      }
+    } catch (e) {
+      log('SWEET.TV boot: ' + (e?.message || e));
+    }
+    maybeAutoplay('sweettv').catch(() => {});
+  }
+  await Promise.all([bootSltv(), bootOneplay(), bootVodafone(), bootSweetTv()]);
   persistCache();
   await storeSet('authMeta', authMeta);
   renderAll();
@@ -5610,13 +6375,13 @@ async function restore() {
     if (lastMX < window.innerWidth - 24) document.body.classList.remove('rightOpen');
     if (lastMX > 24) document.body.classList.remove('leftOpen');
   }
-  // Autoplay: Oneplay a Vodafone URL se dohledava az pri prehrani (applySelection), staci opId/vfId.
+  // Autoplay: Oneplay, Vodafone a SWEET.TV URL se dohledava az pri prehrani (applySelection), staci opId/vfId/swId.
   // Bez rucni zmeny behem bootu (jinak plati volba uzivatele, maybeAutoplay uz hral nebo hraje).
   const st = currentStation();
   const untouched = !autoplayed && selIdx === bootSelIdx && curSrc === bootSrc;
-  if (untouched && st && (st.streamUrl || st.opId || st.vfId) && !paused) applySelection(true); // tiche: watchdog to pri neuspechu zkusi znovu
+  if (untouched && st && (st.streamUrl || st.opId || st.vfId || st.swId) && !paused) applySelection(true); // tiche: watchdog to pri neuspechu zkusi znovu
   else if (untouched && st?.streamUrl && paused) { video.src = st.streamUrl; video.classList.add('on'); syncStageVideo(); renderStage(); }
-  else if (untouched && paused && st && !st.streamUrl && ((st.opId && authMeta.oneplay && authMeta.oneplay.logged) || (st.vfId && authMeta.vodafone && authMeta.vodafone.logged) || (st.eid && authMeta.sltv && !authMeta.sltv.manual))) {
+  else if (untouched && paused && st && !st.streamUrl && ((st.opId && authMeta.oneplay && authMeta.oneplay.logged) || (st.vfId && authMeta.vodafone && authMeta.vodafone.logged) || (st.swId && authMeta.sweettv && authMeta.sweettv.logged) || (st.eid && authMeta.sltv && !authMeta.sltv.manual))) {
     // Pauza bez URL (cache): dohledat URL a pripravit zmrazeny obraz, nehrat. Vsechny zdroje stejne.
     video.classList.add('on'); syncStageVideo(); renderStage();
     (async () => {
@@ -5634,7 +6399,7 @@ async function restore() {
   
   else if (!autoplayed) { wantPlay = false; renderIdle(); }
 
-  if (!authMeta.sltv && !authMeta.oneplay && !authMeta.vodafone) {
+  if (!SRC_IDS.some((s) => authMeta[s])) {
     log('zadne uložené přihlášení — vyber si zdroj a klikni Přihlásit');
   }
 }

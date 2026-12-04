@@ -39,6 +39,7 @@ fn single_instance_setup(app: &tauri::App) {
 mod oneplay;
 mod recorder;
 mod state;
+mod sweettv;
 mod vault;
 mod vodafone;
 mod winstate;
@@ -243,6 +244,16 @@ fn autostart_set(enabled: bool) -> Result<bool, String> {
     }
 }
 
+/// Otevre HTTPS odkaz ve vychozim prohlizeci systemu (napr. parovani SWEET.TV).
+#[tauri::command]
+fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("povoleny jsou pouze https:// odkazy".to_string());
+    }
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -251,7 +262,9 @@ fn main() {
             http_get,
             http_get_data_url,
             oneplay::oneplay_call,
+            sweettv::sweettv_post,
             vodafone::vodafone_post,
+            open_external_url,
             vodafone::vodafone_get_b64,
             vault::vault_set,
             vault::vault_get,
