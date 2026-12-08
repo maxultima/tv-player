@@ -22,6 +22,9 @@ import {
 import {
   buildSweetDevicePayload,
   parseSweetAuthResponse,
+  decodeSweetJwtExpMs,
+  computeSweetExpiresAt,
+  isSweetAuthError,
   parseSweetStartResponse,
   parseSweetStatusResponse,
   parseSweetChannelsResponse,
@@ -5470,7 +5473,7 @@ async function sweetDevice() {
   return buildSweetDevicePayload(await sweetUuid(), await sweetMac());
 }
 
-async function sweetCall(path, payload, token = null) {
+async function sweetCallRaw(path, payload, token = null) {
   if (!invoke) throw new Error('SWEET.TV vyžaduje desktopovou aplikaci.');
   const lang = getLang() === 'en' ? 'en' : 'cs';
   const res = await invoke('sweettv_post', {
@@ -5480,15 +5483,23 @@ async function sweetCall(path, payload, token = null) {
     lang,
   });
   if (!res || typeof res !== 'object') throw new Error('SWEET.TV: prázdná odpověď');
-  if (res.status >= 400) {
-    const msg = (res.body && typeof res.body === 'object' && (res.body.message || res.body.result || res.body.status)) || ('HTTP ' + res.status);
-    throw new Error('SWEET.TV: ' + msg);
-  }
+  return res;
+}
+
+function sweetErrorFromResponse(res) {
+  const b = res && res.body && typeof res.body === 'object' ? res.body : null;
+  const msg = (b && (b.message || b.result || b.status)) || ('HTTP ' + (res && res.status));
+  return new Error('SWEET.TV: ' + msg);
+}
+
+async function sweetCall(path, payload, token = null) {
+  const res = await sweetCallRaw(path, payload, token);
+  if (res.status >= 400) throw sweetErrorFromResponse(res);
   return res.body;
 }
 
 async function sweetSaveTokens(auth) {
-  const expiresAt = Date.now() + Math.max(60, auth.expiresIn) * 1000;
+  const expiresAt = computeSweetExpiresAt(auth.accessToken, auth.expiresIn);
   await vaultSet('sweettv.accessToken', auth.accessToken);
   if (auth.refreshToken) await vaultSet('sweettv.refreshToken', auth.refreshToken);
   await vaultSet('sweettv.expiresAt', String(expiresAt));
@@ -5505,30 +5516,44 @@ async function sweetCheckPairing(authCode) {
   return parseSweetStatusResponse(body);
 }
 
+let sweetRefreshInFlight = null;
 async function sweetToken(forceRefresh = false) {
   const curTok = await vaultGet('sweettv.accessToken');
-  const expAt = Number(await vaultGet('sweettv.expiresAt')) || 0;
+  const storedExp = Number(await vaultGet('sweettv.expiresAt')) || 0;
+  const jwtExp = curTok ? decodeSweetJwtExpMs(curTok) : null;
+  const expAt = (storedExp && jwtExp) ? Math.min(storedExp, jwtExp) : (jwtExp || storedExp);
   // Obnovit preventivne 2 minuty pred expiraci.
   if (!forceRefresh && curTok && expAt > Date.now() + 120000) return curTok;
 
-  const refTok = await vaultGet('sweettv.refreshToken');
-  if (!refTok) throw new Error('SWEET.TV: zařízení není spárováno');
-  const body = await sweetCall('AuthenticationService/Token.json', {
-    device: await sweetDevice(),
-    refresh_token: refTok,
-  });
-  const auth = parseSweetAuthResponse(body);
-  return await sweetSaveTokens(auth);
+  if (sweetRefreshInFlight) return await sweetRefreshInFlight;
+  sweetRefreshInFlight = (async () => {
+    const refTok = await vaultGet('sweettv.refreshToken');
+    if (!refTok) throw new Error('SWEET.TV: zařízení není spárováno');
+    const res = await sweetCallRaw('AuthenticationService/Token.json', {
+      device: await sweetDevice(),
+      refresh_token: refTok,
+    });
+    if (res.status >= 400) {
+      const b = res.body && typeof res.body === 'object' ? res.body : {};
+      log('SWEET.TV token refresh selhal: HTTP ' + res.status + ' ' + String(b.result || b.status || b.message || ''), 'WARN');
+      throw sweetErrorFromResponse(res);
+    }
+    const auth = parseSweetAuthResponse(res.body);
+    return await sweetSaveTokens(auth);
+  })().finally(() => { sweetRefreshInFlight = null; });
+  return await sweetRefreshInFlight;
 }
 
 async function sweetAuthedCall(path, payload) {
   let tok = await sweetToken(false);
-  let body = await sweetCall(path, payload, tok);
-  if (body && typeof body === 'object' && (body.status === 'NoAuth' || body.result === 'NoAuth')) {
+  let res = await sweetCallRaw(path, payload, tok);
+  if (isSweetAuthError(res.status, res.body)) {
+    log('SWEET.TV auth refresh (' + path + ', HTTP ' + res.status + ')');
     tok = await sweetToken(true);
-    body = await sweetCall(path, payload, tok);
+    res = await sweetCallRaw(path, payload, tok);
   }
-  return body;
+  if (res.status >= 400) throw sweetErrorFromResponse(res);
+  return res.body;
 }
 
 function sweetEpgFresh() {

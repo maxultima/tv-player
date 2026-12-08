@@ -5,6 +5,9 @@ import {
   buildSweetDevicePayload,
   buildSweetConnectUrl,
   parseSweetAuthResponse,
+  decodeSweetJwtExpMs,
+  computeSweetExpiresAt,
+  isSweetAuthError,
   parseSweetStartResponse,
   parseSweetStatusResponse,
   parseSweetChannelsResponse,
@@ -53,7 +56,32 @@ describe('SWEET.TV parsers', () => {
       expires_in: 3600,
     });
     assert.deepEqual(ok, { accessToken: 'acc-123', refreshToken: 'ref-456', expiresIn: 3600 });
+    const bare = parseSweetAuthResponse({ access_token: 'acc-789', expires_in: 1800 });
+    assert.deepEqual(bare, { accessToken: 'acc-789', refreshToken: null, expiresIn: 1800 });
     assert.throws(() => parseSweetAuthResponse({ result: 'INCORRECT_PASSWORD' }), /INCORRECT_PASSWORD/);
+  });
+
+  it('decodeSweetJwtExpMs, computeSweetExpiresAt, and isSweetAuthError detect expired tokens', () => {
+    const expSec = 1800000000;
+    const payloadB64 = Buffer.from(JSON.stringify({ exp: expSec })).toString('base64url');
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${payloadB64}.sig`;
+    assert.equal(decodeSweetJwtExpMs(jwt), expSec * 1000);
+    assert.equal(decodeSweetJwtExpMs('not-a-jwt'), null);
+
+    const nowMs = (expSec - 600) * 1000;
+    // JWT exp is earlier than expires_in (3600s), so computeSweetExpiresAt picks the earlier one.
+    assert.equal(computeSweetExpiresAt(jwt, 3600, nowMs), expSec * 1000);
+    // Relative expires_in earlier than JWT exp.
+    assert.equal(computeSweetExpiresAt(jwt, 120, nowMs), nowMs + 120 * 1000);
+    // Unix-seconds expires_in works without multiplying to year 2080+.
+    assert.equal(computeSweetExpiresAt('opaque', expSec, nowMs), expSec * 1000);
+
+    assert.equal(isSweetAuthError(401, { code: 16, message: 'token is expired' }), true);
+    assert.equal(isSweetAuthError(200, { code: 16, message: 'invalid bearer token' }), true);
+    assert.equal(isSweetAuthError(200, { result: 'AuthError' }), true);
+    assert.equal(isSweetAuthError(200, { status: 'NoAuth' }), true);
+    assert.equal(isSweetAuthError(200, { result: 'OK' }), false);
+    assert.equal(isSweetAuthError(400, { code: 3, message: 'invalid data' }), false);
   });
 
   it('parseSweetEpgList sorts programs, includes e2/day/end-time, and works with liveState', () => {

@@ -89,7 +89,8 @@ export function parseSweetAuthResponse(body) {
     throw new Error('SWEET.TV: neplatná odpověď serveru');
   }
   const result = String(body.result || body.status || '');
-  if (result !== 'OK' || !body.access_token) {
+  const okResult = !result || result === 'OK' || result === 'COMPLETED';
+  if (!okResult || !body.access_token) {
     const code = result || body.message || 'AUTH_ERROR';
     throw new Error('SWEET.TV: ' + code);
   }
@@ -99,6 +100,62 @@ export function parseSweetAuthResponse(body) {
     refreshToken: body.refresh_token ? String(body.refresh_token) : null,
     expiresIn,
   };
+}
+
+/**
+ * Decodes JWT `exp` claim (in ms) from a SWEET.TV access token, or returns null.
+ */
+export function decodeSweetJwtExpMs(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const jsonStr = typeof atob === 'function'
+      ? atob(pad)
+      : Buffer.from(pad, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr);
+    const exp = Number(payload && payload.exp);
+    if (Number.isFinite(exp) && exp > 1e9) return exp * 1000;
+  } catch {}
+  return null;
+}
+
+/**
+ * Computes conservative token expiration timestamp (ms) from both JWT `exp` and `expires_in`.
+ */
+export function computeSweetExpiresAt(accessToken, expiresIn, nowMs = Date.now()) {
+  const jwtExp = decodeSweetJwtExpMs(accessToken);
+  const raw = Number(expiresIn);
+  let fromField = null;
+  if (Number.isFinite(raw) && raw > 0) {
+    if (raw > 1e12) fromField = raw;
+    else if (raw > 1e9) fromField = raw * 1000;
+    else fromField = nowMs + Math.max(60, raw) * 1000;
+  }
+  if (jwtExp && fromField) return Math.min(jwtExp, fromField);
+  if (jwtExp) return jwtExp;
+  if (fromField) return fromField;
+  return nowMs + 3600 * 1000;
+}
+
+/**
+ * Detects whether a SWEET.TV HTTP status + JSON body indicates an expired/rejected access token.
+ */
+export function isSweetAuthError(status, body) {
+  if (Number(status) === 401) return true;
+  if (!body || typeof body !== 'object') return false;
+  if (Number(body.code) === 16) return true; // gRPC UNAUTHENTICATED
+  const tag = String(body.result || body.status || '').trim().toLowerCase();
+  if (tag === 'noauth' || tag === 'autherror' || tag === 'auth_error' || tag === 'unauthenticated' || tag === 'tokenexpired' || tag === 'token_expired') {
+    return true;
+  }
+  const msg = String(body.message || '').trim().toLowerCase();
+  if (msg && (/token.*expir|invalid.*(bearer|token)|auth\s*error|unauth|no\s*auth/.test(msg))) {
+    return true;
+  }
+  return false;
 }
 
 function fmtHm(sec) {
