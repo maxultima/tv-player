@@ -269,7 +269,6 @@ fn main() {
             vault::vault_set,
             vault::vault_get,
             vault::vault_clear,
-            vault::vault_debug,
             app_build,
             app_log,
             winstate::win_save,

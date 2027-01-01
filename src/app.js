@@ -37,28 +37,34 @@ import {
   resolveSweetThumb,
 } from './lib/sweettv.js';
 
-// Tauri v2: nativni je window.__TAURI_INTERNALS__.invoke; __TAURI__.invoke je zalozni.
-// Diagnostika mostu (bezi i bez nej, vysledek cteme z localStorage na disku).
-try {
-  const di = { t: Date.now(), internals: typeof window.__TAURI_INTERNALS__, tauri: typeof window.__TAURI__ };
-  try { di.internalsKeys = window.__TAURI_INTERNALS__ ? Object.keys(window.__TAURI_INTERNALS__).slice(0, 20).join(',') : '(none)'; }
-  catch (e) { di.internalsKeys = 'ERR:' + (e && e.message); }
-  try { di.tauriKeys = window.__TAURI__ ? Object.keys(window.__TAURI__).slice(0, 30).join(',') : '(none)'; }
-  catch (e) { di.tauriKeys = 'ERR:' + (e && e.message); }
-  try { di.tauriCore = (window.__TAURI__ && window.__TAURI__.core) ? Object.keys(window.__TAURI__.core).slice(0, 20).join(',') : '(none)'; }
-  catch (e) { di.tauriCore = 'ERR'; }
-  di.href = location.href;
-  di.ua = navigator.userAgent;
-
-} catch {}
 const invoke = hasTauri ? ipcInvoke : null;
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), video = $('#video');
 const errToast = $('#errToast');
 
+const streamCacheReady = hasTauri && navigator.serviceWorker ? setupStreamCache() : null;
+function setupStreamCache() {
+  const serviceWorker = navigator.serviceWorker;
+  const url = new URL('./stream-cache.worker.js', import.meta.url);
+  return new Promise((resolve) => {
+    const finish = (ready) => {
+      clearTimeout(timeout);
+      serviceWorker.removeEventListener('controllerchange', checkController);
+      resolve(ready);
+    };
+    const checkController = () => {
+      if (serviceWorker.controller?.scriptURL === url.href) finish(true);
+    };
+    const timeout = setTimeout(() => finish(false), 2500);
+    serviceWorker.addEventListener('controllerchange', checkController);
+    serviceWorker.register(url, { updateViaCache: 'none' })
+      .then(checkController, () => finish(false));
+    checkController();
+  });
+}
+
 function log(msg, level = 'INFO', tag = 'APP') {
-  console.debug('[tv]', msg);
   if (invoke) {
     invoke('app_log', { level, tag, msg: String(msg).slice(0, 500) }).catch(() => {});
   }
@@ -107,7 +113,7 @@ let tauriStore = null; // rid (cislo zdroje) z plugin:store|load
 async function storeInit() {
   if (!invoke) return false;
   try { tauriStore = await invoke('plugin:store|load', { path: 'settings.json' }); return true; }
-  catch (e) { console.debug('[tv] store load selhal:', e); return false; }
+  catch { log('Nastavení: settings.json se nepodařilo otevřít, používám místní kopii.', 'WARN'); return false; }
 }
 async function storeGet(key) {
   // Mirror je vzdy nejcerstvejsi (synchronni zapis pri kazde zmene) — cte se prvni.
@@ -121,7 +127,7 @@ async function storeGet(key) {
       const v = await invoke('plugin:store|get', { rid: tauriStore, key });
       return v ?? null;
     }
-    catch (e) { console.debug('[tv] store get selhal:', e); }
+    catch { log('Nastavení: klíč ' + key + ' se nepodařilo načíst ze settings.json.', 'WARN'); }
   }
   return null;
 }
@@ -260,22 +266,6 @@ let authMeta = { sltv: null, oneplay: null, vodafone: null, sweettv: null }; // 
 let hls = null, dashPlayer = null;
 
 const channels = () => liveChannels[curSrc] || [];
-async function debugDump(tag, listOverride) {
-  const list = listOverride || channels();
-  if (!invoke) return;
-  try {
-    const epgKeys = Object.keys(epgBySrc.sltv);
-    await invoke('debug_dump', {
-      name: tag + '.json',
-      content: JSON.stringify({
-        t: new Date().toISOString(), src: curSrc, selIdx,
-        epgKeys: epgKeys.length, epgKeysOp: Object.keys(epgBySrc.oneplay).length, epgSample: epgKeys.slice(0, 30),
-        stations: list.map((s) => ({ name: s.name, eid: s.eid || null, url: !!s.streamUrl, locked: s.locked || null })),
-        videoOn: video.classList.contains('on'), body: document.body.className,
-      }),
-    });
-  } catch (e) { log('debug dump selhal: ' + (e?.message || e)); }
-}
 function epgRowsFor(st) {
   // Striktne per-source: kazdy zdroj jen svuj store.
   // Zadny fallback pres jmena mezi zdroji — cizi program je horsi nez zadny.
@@ -455,16 +445,6 @@ function liveInfo(st) {
 async function saveWinStateNow() {
   if (!invoke) return;
   try { await invoke('win_save'); } catch (e) { log('okno: ulozeni selhalo: ' + (e?.message || e)); }
-}
-async function winInfoExfil() {
-  let payload = 'no-invoke';
-  try {
-    if (!invoke) return;
-    const r = await invoke('win_info');
-    payload = JSON.stringify({ t: new Date().toISOString(), win: r });
-    await invoke('debug_dump', { name: 'wininfo.json', content: payload }).catch(() => {});
-  } catch (e) { payload = 'ex:' + ((e && e.message) || e); }
-  try { localStorage.setItem('tvklient.wininfo', payload); } catch {}
 }
 async function restoreWinGeometry() {
   // Rust setup geometrii uz obnovil; frontend jen overi a zaloguje vysledek.
@@ -789,6 +769,12 @@ function toggleRecordFor(st, p, srcOverride, fromStart = false) {
   apply();
 }
 function renderRecPanel() {
+  const hasRecording = SRC_IDS.some((s) => activeRec[s]);
+  if (hasRecording && recStatusTimer === null) recStatusTimer = setInterval(updateRecordingStatus, 1000);
+  if (!hasRecording && recStatusTimer !== null) {
+    clearInterval(recStatusTimer);
+    recStatusTimer = null;
+  }
   const r = isLiveRec(curSrc) ? activeRec[curSrc] : null;
   document.body.classList.toggle('recActive', !!r);
   document.body.classList.toggle('recStreamHidden', !!(r && r.streamHidden));
@@ -811,7 +797,8 @@ function renderRecPanel() {
   document.getElementById('rhTitle').textContent = r.station + ' – ' + r.title;
   document.getElementById('rhSub').textContent = t('streamHiddenSub') + ' · ' + formatElapsed(r.elapsedSec) + ' · ' + formatBytes(r.bytes);
 }
-setInterval(async () => {
+let recStatusTimer = null;
+async function updateRecordingStatus() {
   if (!SRC_IDS.some((s) => activeRec[s])) return;
   if (invoke) {
     try {
@@ -845,7 +832,7 @@ setInterval(async () => {
       if (Object.values(activeRec).some((x) => x && x.archiveDl)) renderReminders();
     } catch {}
   }
-}, 1000);
+}
 (function initRecUi() {
   const codecEl = document.getElementById('recCodec');
   const padEl = document.getElementById('recPad');
@@ -1026,7 +1013,6 @@ function enterOffline(reason) {
   document.body.classList.add('offline');
   updateOfflineMeta();
   log('výpadek sítě (' + reason + ') — zkouším se znovu připojit…');
-  diag('enterOffline(' + reason + ')');
   clearInterval(netPollT);
   netPollT = setInterval(() => {
     if (!netOffline || netProbing) return;
@@ -1042,14 +1028,12 @@ function exitOffline() {
   document.body.classList.remove('offline');
   if (video.classList.contains('on')) { syncStageVideo(); }
   log('síť obnovena — spouštím obnovu…');
-  diag('exitOffline()');
   wakeRecovery('net-back');
 }
 async function wakeRecovery(reason) {
   if (document.hidden || !SRC_IDS.some((s) => authMeta[s])) return;
   if (recovering) { pendingWake = reason; return; }
   recovering = true;
-  diag('wakeRecovery(' + reason + ') start, online=' + navigator.onLine);
   try {
     if (!(await checkNetOnline())) {
       enterOffline(reason);
@@ -1065,10 +1049,8 @@ async function wakeRecovery(reason) {
       persistCache(); renderAll();
       if (curSrc !== src) return;
       const st = currentStation();
-      diag('wakeRecovery(' + src + '): hotovo, st=' + (st ? st.name : '-') + ' paused=' + paused);
       if (st && !paused && (st.streamUrl || st.opId || st.vfId)) {
         await reloadQuiet();
-        diag('wakeRecovery(' + src + '): reloadQuiet hotov');
       }
     };
     const jobs = [];
@@ -1101,41 +1083,13 @@ async function wakeRecovery(reason) {
   }
 }
 document.addEventListener('visibilitychange', () => {
-  diag('visibility: ' + document.visibilityState + ' gap=' + Math.round((Date.now() - lastTick) / 1000) + 's');
   if (document.visibilityState !== 'hidden' && Date.now() - lastTick > 3 * 60e3) wakeRecovery('sleep');
 });
 window.addEventListener('online', () => {
-  diag('online event');
   if (netOffline) probeReconnect();
   else wakeRecovery('online');
 });
-window.addEventListener('offline', () => { diag('offline event'); enterOffline('offline'); });
-// Text poradu a progress se meni v case: kazdou minutu prekreslit, EPG dotahnout kazdych 15 minut.
-// Hlidaci pes mrtveho streamu kazdych 10 s (minutovy prekres textu zustava na minute).
-// Ma se hrat, ale video stoji → znovu od zive hrany, dokud se sit nevrati.
-// DOCASNE: souborova diagnostika probuzeni (smazat po nalezu priciny)
-let diagLog = [];
-function diag(msg) {
-  try {
-    diagLog.push(new Date().toISOString().slice(11, 19) + ' ' + msg);
-    if (diagLog.length > 200) diagLog.splice(0, diagLog.length - 200);
-  } catch {}
-}
-setInterval(() => {
-  if (!invoke) return;
-  try {
-    invoke('debug_dump', {
-      name: 'wake-diag.json',
-      content: JSON.stringify({
-        t: new Date().toISOString(), hidden: document.hidden, paused,
-        on: video.classList.contains('on'), vPaused: video.paused, ended: video.ended,
-        ct: Math.round((video.currentTime || 0) * 10) / 10, rs: video.readyState, ns: video.networkState,
-        online: navigator.onLine, err: video.error ? video.error.code : null,
-        log: diagLog.slice(-60),
-      }).slice(0, 20000),
-    }).catch(() => {});
-  } catch {}
-}, 30000);
+window.addEventListener('offline', () => enterOffline('offline'));
 /* Zamer hrat (nezavisle na tride 'on'): watchdog zkousi, dokud skutecne nehraje.
    Nastavuje se pri kazdem pokusu o prehrani, maze pri skutecnem hrani / pauze / odhlaseni. */
 let wantPlay = false;
@@ -1149,16 +1103,6 @@ setInterval(() => {
   if (!document.hidden && Date.now() - lastTick > 3 * 60e3) wakeRecovery('sleep-tick');
   lastTick = Date.now();
   if (document.hidden || !currentStation()) return;
-  // Pauza bez obrazu (treba boot bez site): zkouset pripravit, dokud to nevyjde.
-  if (paused && !video.src) {
-    if (!window.__pausedImgRetry || Date.now() - window.__pausedImgRetry > 60000) {
-      window.__pausedImgRetry = Date.now();
-      const pst = currentStation();
-      if (pst) fetchStreamUrl(pst).then((url) => {
-        if (url && paused && !video.src) { video.src = url; video.classList.add('on'); syncStageVideo(); renderStage(); log('obraz připraven (pauza, dodatečně)'); }
-      }).catch(() => {});
-    }
-  }
   // Propadle Oneplay/Vodafone/SWEET.TV EPG dotahnout hned (necekat na 15min timer).
   if (!opEpgFresh()) oneplayEnsureEpg().then((n) => { if (n > 0) { persistCache(); renderAll(); } }).catch(() => {});
   if (!vtvEpgFresh()) vtvEnsureEpg().then((n) => { if (n > 0) { persistCache(); renderAll(); } }).catch(() => {});
@@ -1289,7 +1233,6 @@ function attachDashRateMeter(player) {
     if (b > 0) recordStreamBytes(b);
   });
 }
-let dashDiagTimer = null;
 function videoDiagSnap() {
   let buf = '-';
   try {
@@ -1305,21 +1248,46 @@ function videoDiagSnap() {
     + ' vPaused=' + video.paused + ' buf=[' + buf + ']'
     + (video.error ? ' vErr=' + video.error.code : '');
 }
-function stopStream() {
+const streamLibraries = {
+  Hls: 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js',
+  dashjs: 'https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js',
+};
+const streamLibraryLoads = new Map();
+function loadStreamLibrary(name) {
+  if (window[name]) return Promise.resolve(window[name]);
+  if (streamLibraryLoads.has(name)) return streamLibraryLoads.get(name);
+  const load = new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = streamLibraries[name];
+    script.onload = script.onerror = () => {
+      script.remove();
+      resolve(window[name]);
+    };
+    document.head.appendChild(script);
+  }).finally(() => streamLibraryLoads.delete(name));
+  streamLibraryLoads.set(name, load);
+  return load;
+}
+let streamGeneration = 0;
+function stopStream(keepSweetSession = false) {
+  streamGeneration++;
   resetStreamRateMeter();
   setStickyToast(null);
-  if (dashDiagTimer) { clearInterval(dashDiagTimer); dashDiagTimer = null; }
   vtvSsmStop().catch(() => {});
-  sweetCloseActiveStream().catch(() => {});
+  if (!keepSweetSession) sweetCloseActiveStream().catch(() => {});
   try { video.pause(); } catch {}
   video.removeAttribute('src');
   try { video.load(); } catch {}
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (dashPlayer) { try { dashPlayer.reset(); } catch {} dashPlayer = null; }
   video.classList.remove('on');
-  const glC = document.getElementById('glCanvas');
-  if (glC) glC.classList.remove('on');
+  window.__fltApi?.releaseVideoFrame();
   syncStageVideo();
+}
+function createDashPlayer(dashjs) {
+  const player = dashjs.MediaPlayer().create();
+  player.updateSettings({ streaming: { scheduling: { scheduleWhilePaused: false } } });
+  return player;
 }
 // Stav prehravace na stage se musi synchronizovat V MOMENTE startu videa,
 // ne jen v renderStage (ta bezi driv, nez video dostane 'on').
@@ -1328,13 +1296,23 @@ function syncStageVideo() {
   stage.classList.toggle('hasvideo', hasVid);
 }
 async function playStation(st, quiet = true, startPos = -1) {
-  stopStream();
+  stopStream(!!st?.swId && !!st.streamUrl);
   if (!st?.streamUrl) { if (!quiet) renderIdle(); else { video.classList.add('on'); syncStageVideo(); } return; }
   const url = st.streamUrl;
+  const generation = streamGeneration;
+  const selection = playGen;
+  const stillCurrent = () => generation === streamGeneration && selection === playGen;
+  const isDash = st.drm || st.streamScheme === 'HTTP_DASH' || /\.mpd(\?|$)/i.test(url);
+  const isHls = st.streamScheme === 'HTTP_HLS' || /\.m3u8(\?|$)/i.test(url);
   try {
-    if (st.drm && st.drm.ssm && window.dashjs) {
-      await vtvPrepareSsmForPlay(st);
-      dashPlayer = dashjs.MediaPlayer().create();
+    const dashjs = isDash ? await loadStreamLibrary('dashjs') : null;
+    const Hls = !dashjs && isHls ? await loadStreamLibrary('Hls') : null;
+    if (streamCacheReady) await streamCacheReady;
+    if (!stillCurrent()) return;
+    if (st.drm && st.drm.ssm && dashjs) {
+      await vtvPrepareSsmForPlay(st, stillCurrent);
+      if (!stillCurrent()) return;
+      dashPlayer = createDashPlayer(dashjs);
       const prot = {
         'com.widevine.alpha': {
           priority: 0,
@@ -1412,23 +1390,6 @@ async function playStation(st, quiet = true, startPos = -1) {
         if (!mpdLogged) { mpdLogged = true; log('Vodafone MPD manifest načten', 'INFO', 'VTV'); }
       });
       if (evs.PLAYBACK_STARTED) dashPlayer.on(evs.PLAYBACK_STARTED, () => log('Vodafone přehrávání běží → ' + st.name + ' (' + videoDiagSnap() + ')', 'INFO', 'VTV'));
-      let lastCt = -1, stuckLogged = false;
-      dashDiagTimer = setInterval(() => {
-        if (!dashPlayer || paused || document.hidden) { lastCt = -1; stuckLogged = false; return; }
-        const ct = video.currentTime || 0;
-        if (lastCt >= 0 && Math.abs(ct - lastCt) < 0.05) {
-          if (!stuckLogged) {
-            stuckLogged = true;
-            log('Vodafone obraz stojí >10s (' + videoDiagSnap() + ')', 'WARN', 'VTV');
-          }
-        } else {
-          if (stuckLogged) {
-            stuckLogged = false;
-            log('Vodafone obraz se znovu rozběhl (' + videoDiagSnap() + ')', 'INFO', 'VTV');
-          }
-          lastCt = ct;
-        }
-      }, 10000);
       if (startPos > 0 && evs.PLAYBACK_METADATA_LOADED) {
         let sought = false;
         dashPlayer.on(evs.PLAYBACK_METADATA_LOADED, () => {
@@ -1442,8 +1403,8 @@ async function playStation(st, quiet = true, startPos = -1) {
       attachDashRateMeter(dashPlayer);
       startStreamRateMeter();
       log('DASH+Widevine(SSM) → ' + st.name + ' (cert=' + (vtvCfg?.wvCertB64 ? vtvCfg.wvCertB64.length : 0) + ')', 'INFO', 'VTV');
-    } else if (st.drm && window.dashjs) {
-      dashPlayer = dashjs.MediaPlayer().create();
+    } else if (st.drm && dashjs) {
+      dashPlayer = createDashPlayer(dashjs);
       dashPlayer.setProtectionData({ 'com.widevine.alpha': { serverURL: st.drm.licenceUrl } });
       const evs = window.dashjs?.MediaPlayer?.events || {};
       if (startPos > 0 && evs.PLAYBACK_METADATA_LOADED) {
@@ -1459,8 +1420,8 @@ async function playStation(st, quiet = true, startPos = -1) {
       attachDashRateMeter(dashPlayer);
       startStreamRateMeter();
       log('DASH+Widevine → ' + st.name);
-    } else if ((st.streamScheme === 'HTTP_DASH' || /\.mpd(\?|$)/i.test(url)) && window.dashjs) {
-      dashPlayer = dashjs.MediaPlayer().create();
+    } else if (dashjs) {
+      dashPlayer = createDashPlayer(dashjs);
       const evs = window.dashjs?.MediaPlayer?.events || {};
       if (startPos > 0 && evs.PLAYBACK_METADATA_LOADED) {
         let sought = false;
@@ -1475,12 +1436,13 @@ async function playStation(st, quiet = true, startPos = -1) {
       attachDashRateMeter(dashPlayer);
       startStreamRateMeter();
       log('DASH → ' + st.name);
-    } else if (window.Hls && Hls.isSupported() && (st.streamScheme === 'HTTP_HLS' || /\.m3u8(\?|$)/i.test(url))) {
+    } else if (Hls && Hls.isSupported()) {
       hls = new Hls({
         enableWorker: true,
         startPosition: startPos,
         useMediaCapabilities: false,
         abrEwmaDefaultEstimate: 8_000_000,
+        backBufferLength: 60,
       });
       hls.loadSource(url);
       hls.attachMedia(video);
@@ -1564,12 +1526,14 @@ async function playStation(st, quiet = true, startPos = -1) {
       if (!paused) await video.play().catch(() => { if (!quiet) { paused = true; renderStage(); } });
       log('nativní video → ' + st.name);
     }
+    if (!stillCurrent()) return;
     everPlayed = true;
     video.classList.add('on');
     syncStageVideo();
     updateStreamRateUi();
     persistSoon();
   } catch (e) {
+    if (!stillCurrent()) return;
     log('prehravani selhalo: ' + e);
     if (quiet) { video.classList.add('on'); syncStageVideo(); } // tichy rezim: drzet stav pro dalsi pokus
     else { toast('Stream se nepodařilo přehrát. Zkouším znovu po kliknutí na stanici.'); renderIdle(); }
@@ -1604,12 +1568,17 @@ function renderStage() {
     $('#epgHead').textContent = 'Program – ' + st.name;
     renderEpg(st);
   }
-  const showPaused = paused && video.classList.contains('on');
+  const showPaused = paused && !!st;
   stage.classList.toggle('paused', showPaused);
   stage.classList.toggle('hasvideo', video.classList.contains('on'));
   renderBottomBar(st);
 }
 let inTimeshift = false, timeshiftProg = null, timeshiftBeginMs = 0, pendingSeekSec = null, pendingSweetTargetMs = null, playGen = 0;
+let pauseBookmark = null;
+function timeshiftPositionSec() {
+  if (paused && pauseBookmark?.streamPositionSec != null) return pauseBookmark.streamPositionSec;
+  return pendingSeekSec ?? (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+}
 function fmtHms(ms) {
   const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
   return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
@@ -1621,7 +1590,7 @@ function syncTimeshiftUi() {
     if (lm) lm.style.display = 'none';
     return;
   }
-  const ct = pendingSeekSec !== null ? pendingSeekSec : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+  const ct = timeshiftPositionSec();
   const baseMs = timeshiftBeginMs || timeshiftProg.s;
   const curMs = baseMs + ct * 1000;
   const durMs = timeshiftProg.e2 > timeshiftProg.s ? (timeshiftProg.e2 - timeshiftProg.s) : 3600000;
@@ -1659,7 +1628,7 @@ function canTimeshiftProg(st, p) {
   if (st.swId) return !st.locked && (p.canTimeshift === true);
   return (Number(st.timeshift) > 0) && (p.canTimeshift !== false);
 }
-async function fetchTimeshiftUrl(st, p) {
+async function fetchTimeshiftUrl(st, p, isCurrent) {
   if (!st || !p || !p.id) return null;
   if (st.vfId) {
     const m = await vtvPlayUrl(st, { epgId: p.id });
@@ -1669,7 +1638,7 @@ async function fetchTimeshiftUrl(st, p) {
     return m.url;
   }
   if (st.swId) {
-    const m = await sweetOpenStream(st, p.id, true);
+    const m = await sweetOpenStream(st, p.id, true, isCurrent);
     if (!m || !m.url) return null;
     st.drm = m.drm || null;
     st.streamScheme = m.scheme || null;
@@ -1705,9 +1674,9 @@ async function fetchTimeshiftUrl(st, p) {
 async function playFromStart(st, p, seekSec = 0) {
   const gen = ++playGen;
   try {
-    const url = await fetchTimeshiftUrl(st, p);
+    const url = await fetchTimeshiftUrl(st, p, () => gen === playGen);
     if (gen !== playGen) return;
-    if (!url) { toast('Pořad nelze přehrát od začátku.'); return; }
+    if (!url) { toast('Pořad nelze přehrát od začátku.'); return false; }
     const curSt = currentStation();
     if (!curSt || chanKeyOf(curSt) !== chanKeyOf(st)) {
       const si = channels().findIndex((x) => chanKeyOf(x) === chanKeyOf(st));
@@ -1731,9 +1700,11 @@ async function playFromStart(st, p, seekSec = 0) {
     syncTimeshiftUi();
     await playStation({ ...st, streamUrl: url }, false, adjSeek);
     if (gen !== playGen) return;
+    if (!video.classList.contains('on')) { pendingSeekSec = null; return false; }
     const clearPending = () => { if (gen === playGen) { pendingSeekSec = null; syncTimeshiftUi(); } };
     if (adjSeek >= 0) {
       const doSeek = () => {
+        if (gen !== playGen) return;
         try { video.currentTime = adjSeek; } catch {}
         video.addEventListener('seeked', clearPending, { once: true });
         setTimeout(clearPending, 1500);
@@ -1744,11 +1715,14 @@ async function playFromStart(st, p, seekSec = 0) {
       clearPending();
     }
     log('⏮ přehrávám od začátku' + (seekSec > 0 ? (' (+' + Math.round(seekSec) + ' s)') : '') + ': ' + (p.title || st.name));
+    pauseBookmark = null;
+    return true;
   } catch (e) {
     if (gen !== playGen) return;
     pendingSeekSec = null;
     toast('Zpětné přehrání selhalo: ' + (e?.message || e));
     log('timeshift chyba: ' + (e?.message || e));
+    return false;
   }
 }
 function hideSeekPop() {
@@ -1933,7 +1907,7 @@ function renderBottomBar(st) {
   if (liveBtn) {
     const isLiveProg = !!(p && p.s && p.e2 && p.s <= nowMs && nowMs <= p.e2);
     liveBtn.disabled = !((canTs && inTimeshift && isLiveProg) || (paused && isLiveProg)) || isRec;
-    liveBtn.onclick = (ev) => { ev.stopPropagation(); if (liveBtn.disabled) return; livePausedAtMs = 0; livePausedProg = null; inTimeshift = false; paused = false; applySelection(false); renderBottomBar(st); log('▶ přepnuto zpět na živé vysílání'); };
+    liveBtn.onclick = (ev) => { ev.stopPropagation(); if (liveBtn.disabled) return; applySelection(false); renderBottomBar(st); log('▶ přepnuto zpět na živé vysílání'); };
   }
   if (recStartBtn) {
     recStartBtn.disabled = !(canTs && !st.drm && !isRec);
@@ -1972,7 +1946,19 @@ function updateBottomClock() {
   if (inTimeshift) syncTimeshiftUi();
 }
 updateBottomClock();
-setInterval(() => { if (!document.hidden && document.body.classList.contains('bottomOpen')) updateBottomClock(); }, 1000);
+let bottomClockTimer = null;
+function syncBottomClock() {
+  const open = !document.hidden && document.body.classList.contains('bottomOpen');
+  if (open && bottomClockTimer === null) {
+    updateBottomClock();
+    bottomClockTimer = setInterval(updateBottomClock, 1000);
+  } else if (!open && bottomClockTimer !== null) {
+    clearInterval(bottomClockTimer);
+    bottomClockTimer = null;
+  }
+}
+new MutationObserver(syncBottomClock).observe(document.body, { attributeFilter: ['class'] });
+document.addEventListener('visibilitychange', syncBottomClock);
 let epgFilter = '';
 let epgSearchOtherCh = true;
 let epgSearchOtherSrc = false;
@@ -1983,6 +1969,7 @@ let epgSearchWorker = null;
 let epgSearchJobId = 0;
 let epgSearchDoneCb = null;
 let epgSearchHideT = null;
+let epgWorkerIdleT = null;
 function invalidateEpgSearch(src) {
   if (src) {
     if (epgSearchVer[src] !== undefined) epgSearchVer[src]++;
@@ -2007,10 +1994,15 @@ function setEpgSearchProgress(active, pct) {
 function cancelEpgSearch() {
   epgSearchJobId++;
   epgSearchDoneCb = null;
-  if (epgSearchWorker) {
-    try { epgSearchWorker.postMessage({ type: 'cancel' }); } catch {}
-  }
+  releaseEpgSearchWorker();
   setEpgSearchProgress(false, 0);
+}
+function releaseEpgSearchWorker() {
+  clearTimeout(epgWorkerIdleT);
+  epgWorkerIdleT = null;
+  epgSearchWorker?.terminate();
+  epgSearchWorker = null;
+  for (const sid of Object.keys(epgWorkerSyncedVer)) delete epgWorkerSyncedVer[sid];
 }
 function getEpgSearchWorker() {
   if (epgSearchWorker) return epgSearchWorker;
@@ -2018,7 +2010,7 @@ function getEpgSearchWorker() {
     const w = new Worker(new URL('./lib/epg-search.worker.js', import.meta.url));
     w.onmessage = (ev) => {
       const msg = ev.data;
-      if (!msg || msg.jobId !== epgSearchJobId) return;
+      if (epgSearchWorker !== w || !msg || msg.jobId !== epgSearchJobId) return;
       if (msg.type === 'progress') {
         const pct = msg.total > 0 ? Math.round((msg.done / msg.total) * 100) : 100;
         setEpgSearchProgress(true, Math.max(5, pct));
@@ -2027,13 +2019,12 @@ function getEpgSearchWorker() {
         epgSearchHideT = setTimeout(() => setEpgSearchProgress(false, 0), 180);
         const cb = epgSearchDoneCb;
         epgSearchDoneCb = null;
+        epgWorkerIdleT = setTimeout(releaseEpgSearchWorker, 30000);
         if (cb) cb(msg);
       }
     };
     w.onerror = () => {
-      try { w.terminate(); } catch {}
-      if (epgSearchWorker === w) epgSearchWorker = null;
-      setEpgSearchProgress(false, 0);
+      if (epgSearchWorker === w) cancelEpgSearch();
     };
     epgSearchWorker = w;
     return w;
@@ -2465,6 +2456,10 @@ function renderEpg(st) {
   if (!rows.length) { cancelEpgSearch(); e.innerHTML = '<div class="emptyNote">' + t('noEpg') + '</div>'; return; }
   const nowMs = Date.now();
   const q = normName(epgFilter);
+  if (q && !document.body.classList.contains('leftOpen')) {
+    if (epgSearchWorker) cancelEpgSearch();
+    return;
+  }
 
   const renderMatches = (vis, otherChGroups, otherSrcGroups) => {
     e.innerHTML = '';
@@ -2488,7 +2483,7 @@ function renderEpg(st) {
       let pctBar = null;
       if (isPlaying && p.s && p.e2 > p.s) {
         const refMs = isTsPlaying
-          ? ((timeshiftBeginMs || p.s) + (pendingSeekSec !== null ? pendingSeekSec : (Number.isFinite(video.currentTime) ? video.currentTime : 0)) * 1000)
+          ? ((timeshiftBeginMs || p.s) + timeshiftPositionSec() * 1000)
           : nowMs;
         pctBar = Math.max(0, Math.min(100, Math.round(((refMs - p.s) / (p.e2 - p.s)) * 100)));
       }
@@ -2522,8 +2517,8 @@ function renderEpg(st) {
           playFromStart(st, p, 0);
           return;
         }
-        if (video.classList.contains('on')) {
-          if (paused) { paused = false; resumeLive(); stage.classList.remove('paused'); persistSoon(); }
+        if (paused || video.classList.contains('on')) {
+          if (paused) togglePause();
           return;
         }
         applySelection(false); log('stanice → ' + st.name + ' („' + p.title + '“)');
@@ -2632,8 +2627,10 @@ function renderEpg(st) {
     return;
   }
 
-  const worker = getEpgSearchWorker();
-  if (worker && live) {
+  const worker = live ? getEpgSearchWorker() : null;
+  if (worker) {
+    clearTimeout(epgWorkerIdleT);
+    epgWorkerIdleT = null;
     const jobId = ++epgSearchJobId;
     const targetSrc = curSrc;
     const targetCk = chanKeyOf(st);
@@ -2813,8 +2810,8 @@ function renderFavs() {
           log('zamčená stanice: ' + st.name);
           return;
         }
-        if (i === selIdx && video.classList.contains('on')) {
-          if (paused) { paused = false; resumeLive(); stage.classList.remove('paused'); persistSoon(); log('▶ přehrávání'); }
+        if (i === selIdx && (paused || video.classList.contains('on'))) {
+          if (paused) togglePause();
           return;
         }
         selIdx = i; applySelection(false); log('oblíbená → ' + st.name);
@@ -2944,8 +2941,8 @@ function renderStations() {
         log('zamčená stanice: ' + st.name);
         return;
       }
-      if (i === selIdx && video.classList.contains('on')) {
-        if (paused) { paused = false; resumeLive(); stage.classList.remove('paused'); persistSoon(); log('▶ přehrávání'); }
+      if (i === selIdx && (paused || video.classList.contains('on'))) {
+        if (paused) togglePause();
         return; // jiz hraje, nic neprepinat
       }
       selIdx = i; applySelection(false); log('stanice → ' + st.name + ((liveInfo(st).now || st.now) ? (' („' + (liveInfo(st).now || st.now) + '“)') : ''));
@@ -3140,6 +3137,9 @@ async function applySelection(quiet = true) {
   paused = false;
   inTimeshift = false;
   timeshiftProg = null;
+  pauseBookmark = null;
+  pendingSeekSec = null;
+  pendingSweetTargetMs = null;
   document.body.classList.remove('inTimeshift');
   const st = currentStation();
   if (st) selBySrc[curSrc] = st.name;
@@ -3206,7 +3206,8 @@ async function applySelection(quiet = true) {
   }
   if (st.swId) {
     try {
-      const m = await sweetOpenStream(st, null, true);
+      const m = await sweetOpenStream(st, null, true, () => gen === playGen);
+      if (gen !== playGen) return;
       if (!m || !m.url) throw new Error('Žádný přehratelný stream.');
       st.streamUrl = m.url;
       st._urlAt = Date.now();
@@ -3339,65 +3340,42 @@ async function fetchStreamUrl(st) {
   } catch (e) { log('URL se nepodařilo dohledat: ' + (e?.message || e)); }
   return st.streamUrl || null;
 }
-async function resumeLive() {
-  // Bez zdroje (pauza z bootu bez URL) nejde seeknout — dohledat a plne prehrat.
-  if (!video.src && currentStation()) {
-    await fetchStreamUrl(currentStation());
-    try { await applySelection(false); } catch {}
-    return;
-  }
-  // Zive vysilani: po odpauzovani skocit rovnou na zivou hranu — neprehravat nacachovane,
-  // protoze kdyz cache dojde, stejne to skoci na aktualni stream.
-  try {
-    if (hls && hls.liveSyncPosition != null) video.currentTime = hls.liveSyncPosition;
-    else if (dashPlayer && typeof dashPlayer.duration === 'function') {
-      const d = dashPlayer.duration();
-      if (Number.isFinite(d) && d > 0) dashPlayer.seek(Math.max(0, d - 2));
-    } else if (video.seekable && video.seekable.length) {
-      video.currentTime = video.seekable.end(video.seekable.length - 1);
-    }
-  } catch {}
-  return video.play().catch(() => {});
-}
-let livePausedAtMs = 0, livePausedProg = null;
-function togglePause() {
+async function togglePause() {
   if (isLiveRec(curSrc)) return;
-  if (!currentStation() && !video.classList.contains('on')) return;
-  paused = !paused;
-  if (video.classList.contains('on')) {
-    if (paused) {
-      wantPlay = false;
-      video.pause();
-      if (!inTimeshift) {
-        const st = currentStation();
-        const nowMs = Date.now();
-        const rows = st ? (epgRowsFor(st) || []) : [];
-        const p = rows.find((x) => x.s && x.e2 && x.s <= nowMs && nowMs <= x.e2) || null;
-        if (st && p && canTimeshiftProg(st, p)) {
-          livePausedAtMs = nowMs;
-          livePausedProg = p;
-        } else {
-          livePausedAtMs = 0;
-          livePausedProg = null;
-        }
-      }
-    } else if (inTimeshift) {
-      video.play().catch(() => {});
-    } else if (livePausedAtMs && livePausedProg && currentStation() && canTimeshiftProg(currentStation(), livePausedProg)) {
-      const st = currentStation(), p = livePausedProg;
-      const seekSec = Math.max(0, Math.round((livePausedAtMs - p.s) / 1000));
-      livePausedAtMs = 0; livePausedProg = null;
+  const st = currentStation();
+  if (!st) return;
+  if (!paused) {
+    const now = Date.now();
+    const streamPositionSec = inTimeshift
+      ? (pauseBookmark?.streamPositionSec ?? timeshiftPositionSec())
+      : null;
+    const program = inTimeshift ? timeshiftProg : (epgRowsFor(st) || []).find((p) => p.s && p.s <= now && now < p.e2);
+    const positionMs = inTimeshift ? (timeshiftBeginMs || program?.s || 0) + streamPositionSec * 1000 : now;
+    pauseBookmark = canTimeshiftProg(st, program) ? {
+      src: curSrc, station: chanKeyOf(st), program, streamPositionSec,
+      seekSec: Math.max(0, Math.round((positionMs - program.s) / 1000)),
+    } : null;
+    paused = true;
+    wantPlay = false;
+    ++playGen;
+    pendingSeekSec = null;
+    pendingSweetTargetMs = null;
+    stopStream();
+  } else {
+    const bookmark = pauseBookmark;
+    paused = false;
+    if (bookmark && bookmark.src === curSrc && bookmark.station === chanKeyOf(st)) {
+      const resume = playFromStart(st, bookmark.program, bookmark.seekSec);
+      const generation = playGen;
       stage.classList.remove('paused');
-      persistSoon();
-      log('▶ pokračuji ze záznamu (od místa pauzy)');
-      playFromStart(st, p, seekSec);
-      return;
+      const started = await resume;
+      if (generation !== playGen) return;
+      if (!started) paused = true;
     } else {
-      livePausedAtMs = 0; livePausedProg = null;
-      resumeLive();
+      applySelection(false);
     }
   }
-  stage.classList.toggle('paused', paused && video.classList.contains('on'));
+  stage.classList.toggle('paused', paused && !!currentStation());
   if (currentStation()) renderBottomBar(currentStation());
   persistSoon();
   log(paused ? '⏸ pauza' : '▶ přehrávání');
@@ -3490,6 +3468,7 @@ function openLeftPanel() {
   clearTimeout(hideT);
   const wasOpen = document.body.classList.contains('leftOpen');
   document.body.classList.add('leftOpen');
+  if (!wasOpen && st && epgFilter) renderEpg(st);
   const st = currentStation();
   if (!wasOpen && st && renderEpg._openedFor !== st.name) {
     renderEpg._openedFor = st.name;
@@ -3605,6 +3584,19 @@ document.addEventListener('mouseleave', () => {
   }
   window.__fltApi = {
     sync: () => syncStationFilter(false),
+    releaseVideoFrame: () => {
+      if (rafId) {
+        if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(rafId);
+        else cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      glCanvas?.classList.remove('on');
+      if (!gl || !tex || gl.isContextLost()) return;
+      glCanvas.width = 1;
+      glCanvas.height = 1;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    },
     isPinned: (st, src) => {
       const k = stFltKey(st, src);
       return !!(k && pinnedFlt[k]);
@@ -3809,13 +3801,11 @@ document.addEventListener('mouseleave', () => {
     if (noiseOv) noiseOv.style.opacity = (flt.noise / 100).toFixed(2);
     if (grainOv) grainOv.style.opacity = (flt.grain / 100).toFixed(2);
   }
-  setInterval(() => {
-    if (grainOv && !flt.bypass && flt.grain > 0 && !document.hidden && video.classList.contains('on') && !video.paused && !video.ended) {
-      grainOv.style.backgroundPosition = ((Math.random() * 128) | 0) + 'px ' + ((Math.random() * 128) | 0) + 'px';
-    }
-  }, 50);
-  setInterval(() => {
-    if (flt.bypass || !flt.auto || !video.classList.contains('on') || video.paused || video.readyState < 2 || (currentStation() && currentStation().drm)) return;
+  let grainTimer = null, autoFilterTimer = null;
+  function animateGrain() {
+    grainOv.style.backgroundPosition = ((Math.random() * 128) | 0) + 'px ' + ((Math.random() * 128) | 0) + 'px';
+  }
+  function sampleAutoFilter() {
     try {
       autoCtx.drawImage(video, 0, 0, 32, 18);
       const d = autoCtx.getImageData(0, 0, 32, 18).data;
@@ -3834,7 +3824,22 @@ document.addEventListener('mouseleave', () => {
       autoC += (tgtC - autoC) * 0.15;
       applyCssFilter();
     } catch {}
-  }, 250);
+  }
+  function syncFilterTimers() {
+    const active = !flt.bypass && !document.hidden && !video.paused && !video.ended && video.readyState >= 2;
+    if (active && grainOv && flt.grain > 0) {
+      if (grainTimer === null) grainTimer = setInterval(animateGrain, 50);
+    } else {
+      clearInterval(grainTimer);
+      grainTimer = null;
+    }
+    if (active && flt.auto && !currentStation()?.drm) {
+      if (autoFilterTimer === null) autoFilterTimer = setInterval(sampleAutoFilter, 250);
+    } else {
+      clearInterval(autoFilterTimer);
+      autoFilterTimer = null;
+    }
+  }
   function saveFlt() {
     const k = activeFltKey();
     if (k && pinnedFlt[k]) {
@@ -3861,6 +3866,7 @@ document.addEventListener('mouseleave', () => {
     if (pt) pt.classList.toggle('bypassed', !!flt.bypass);
     if (persist) saveFlt();
     kickGl();
+    syncFilterTimers();
   }
   [['fltBright', 'bright'], ['fltCont', 'cont'], ['fltSat', 'sat'], ['fltWarm', 'warm'], ['fltTone', 'tone'], ['fltNoise', 'noise'], ['fltGrain', 'grain'], ['fltVig', 'vig']].forEach(([id, k]) => {
     const el = document.getElementById(id);
@@ -3970,9 +3976,17 @@ document.addEventListener('mouseleave', () => {
     });
   }
   video.addEventListener('play', kickGl);
-  video.addEventListener('playing', () => { paused = false; stage.classList.remove('paused'); });
+  video.addEventListener('playing', () => {
+    if (!video.paused) { paused = false; stage.classList.remove('paused'); }
+  });
   video.addEventListener('loadeddata', kickGl);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) kickGl(); });
+  for (const event of ['playing', 'pause', 'ended', 'emptied', 'waiting']) {
+    video.addEventListener(event, syncFilterTimers);
+  }
+  document.addEventListener('visibilitychange', () => {
+    syncFilterTimers();
+    if (!document.hidden) kickGl();
+  });
   applyFlt(false);
   Promise.all([
     storeGet('videoFlt').catch(() => null),
@@ -4318,48 +4332,21 @@ function dayLabel(ms) {
 }
 
 // ---------- trezor (sifrovane uloziste pres Rust backend) ----------
-// DOCASNE DIAGNOSTICKE: zapis se overuje zpetnym ctenim. Pokud Rust trezor
-// neulozi, pouzije se localStorage + hlasite varovani (odblokuje test,
-// prozradi kde je chyba). Po oprave trezoru smazat.
-let vaultBroken = false;
+const legacyVaultPrefix = 'tvklient.vault.';
 async function vaultSet(k, v) {
-  // returns 'rust' | 'bridge' | 'verify:<co se vratilo>'
-  const fail = (reason) => {
-    vaultBroken = true;
-    try { localStorage.setItem('tvklient.vault.' + k, v); } catch {}
-    if (!vaultSet._warned) {
-      vaultSet._warned = true;
-      log('trezor nedostupný: ' + reason);
-      toast('Trezor (šifrované úložiště) je nedostupný: ' + reason + '. Dočasně ukládám nešifrovaně, jen pro test.', 12000);
-    }
-    return reason;
-  };
-  if (!invoke) return fail('v aplikaci chybí TAURI bridge');
-  try {
-    await invoke('vault_set', { key: k, value: v });
-  } catch (e) { return fail('rust chyba při zápisu: ' + (e?.message || e)); }
-  let back;
-  try { back = await invoke('vault_get', { key: k }); }
-  catch (e) { return fail('rust chyba při čtení: ' + (e?.message || e)); }
-  if (back === v) { vaultSet._ok = true; return 'rust'; }
-  return fail('zápis se neprojevil (přečteno: ' + JSON.stringify(back) + ')');
+  await ipcInvoke('vault_set', { key: k, value: v });
 }
 async function vaultGet(k) {
-  if (invoke) {
-    try {
-      const v = await invoke('vault_get', { key: k });
-      if (v !== null && v !== undefined) return v;
-    } catch (e) { log('trezor: cteni selhalo ' + k + ': ' + (e?.message || e)); }
-  }
-  try { return localStorage.getItem('tvklient.vault.' + k); }
-  catch { return null; }
+  try { return (await ipcInvoke('vault_get', { key: k })) ?? null; }
+  catch (e) { log('trezor: cteni selhalo ' + k + ': ' + (e?.message || e), 'WARN'); return null; }
 }
 async function vaultClear(prefix) {
-  if (invoke) { try { await invoke('vault_clear', { prefix }); } catch (e) { log('trezor: mazani selhalo: ' + (e?.message || e)); } }
+  try { await ipcInvoke('vault_clear', { prefix }); }
+  catch (e) { log('trezor: mazani selhalo: ' + (e?.message || e), 'WARN'); }
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('tvklient.vault.' + prefix)) localStorage.removeItem(k);
+      if (k && k.startsWith(legacyVaultPrefix + prefix)) localStorage.removeItem(k);
     }
   } catch {}
 }
@@ -4990,13 +4977,17 @@ async function vtvLoadChannels() {
   return parsed;
 }
 
-function vtvMergeEpg(grouped) {
+const VTV_EPG_HISTORY_SECONDS = 3 * 24 * 3600;
+function vtvMergeEpg(grouped, nowSec) {
+  const historyStart = (nowSec - VTV_EPG_HISTORY_SECONDS) * 1000;
   let n = 0;
   for (const [cid, rows] of Object.entries(grouped)) {
     const existing = epgBySrc.vodafone[cid];
     if (existing && existing.length) {
       const byId = new Map();
-      for (const r of existing) byId.set(r.id || String(r.s), r);
+      for (const r of existing) {
+        if (r.e2 > historyStart) byId.set(r.id || String(r.s), r);
+      }
       for (const r of rows) byId.set(r.id || String(r.s), r);
       epgBySrc.vodafone[cid] = [...byId.values()].sort((a, b) => a.s - b.s);
     } else {
@@ -5024,7 +5015,7 @@ async function vtvLoadEpg() {
     });
     const liveObjs = (liveRes && liveRes.result && liveRes.result.objects) || [];
     if (liveObjs.length) {
-      vtvMergeEpg(parseVodafoneEpgObjects(liveObjs));
+      vtvMergeEpg(parseVodafoneEpgObjects(liveObjs), nowSec);
       renderAll();
     }
   } catch {}
@@ -5045,7 +5036,7 @@ async function vtvLoadEpg() {
     }).then((d) => (d && d.result && d.result.objects) || []).catch(() => []),
   ));
   const all = pages.flat();
-  const n = vtvMergeEpg(parseVodafoneEpgObjects(all));
+  const n = vtvMergeEpg(parseVodafoneEpgObjects(all), nowSec);
   return n;
 }
 
@@ -5059,7 +5050,7 @@ async function vtvLoadChannelEpg(st) {
   try {
     const cfg = await vtvEnsureConfig();
     const nowSec = Math.floor(Date.now() / 1000);
-    const t0 = nowSec - 3 * 24 * 3600;
+    const t0 = nowSec - VTV_EPG_HISTORY_SECONDS;
     const t1 = nowSec + 4 * 24 * 3600;
     const d = await vtvSignedPost(cfg.phoenix + 'asset/action/list', {
       filter: {
@@ -5285,10 +5276,12 @@ function installVtvXhrInterceptor() {
   };
 }
 
-async function vtvPrepareSsmForPlay(st) {
+async function vtvPrepareSsmForPlay(st, stillCurrent) {
   installVtvXhrInterceptor();
   await vtvSsmStop();
+  if (!stillCurrent()) return;
   await vtvTearDownPending();
+  if (!stillCurrent()) return;
   const play = st._vtvPlay;
   if (!play) throw new Error('Chybí playback kontext pro Vodafone TV.');
   vtvSsm = {
@@ -5593,18 +5586,24 @@ async function sweetLoadChannelsAndEpg(force = false) {
     }
     const epgKeys = Object.keys(parsed.epgByChannel);
     if (epgKeys.length) {
+      const now = Date.now();
+      const archiveHours = new Map(parsed.channels.map((ch) => [ch.swId, ch.timeshift]));
       for (const k of epgKeys) {
         // Pokud uz mame hlubsi per-channel EPG, sloucit podle s (neztratit historii).
         const existing = epgBySrc.sweettv[k];
         if (existing && existing.length > parsed.epgByChannel[k].length) {
-          const map = new Map(existing.map((r) => [r.s, r]));
+          const historyStart = now - (archiveHours.get(k) || 0) * 3600000;
+          const map = new Map();
+          for (const row of existing) {
+            if (row.e2 > historyStart) map.set(row.s, row);
+          }
           for (const r of parsed.epgByChannel[k]) map.set(r.s, r);
           epgBySrc.sweettv[k] = [...map.values()].sort((a, b) => a.s - b.s);
         } else {
           epgBySrc.sweettv[k] = parsed.epgByChannel[k];
         }
       }
-      sweetEpgFetchedAt = Date.now();
+      sweetEpgFetchedAt = now;
       invalidateEpgSearch('sweettv');
       scanEpgWatches();
     }
@@ -5650,6 +5649,10 @@ async function sweetCloseActiveStream() {
   if (sweetHeartbeatTimer) { clearInterval(sweetHeartbeatTimer); sweetHeartbeatTimer = null; }
   const sid = sweetActiveStreamId;
   sweetActiveStreamId = null;
+  await sweetCloseStream(sid);
+}
+
+async function sweetCloseStream(sid) {
   if (!sid) return;
   try {
     const tok = await vaultGet('sweettv.accessToken');
@@ -5726,9 +5729,10 @@ async function sweetEnsureThumbs(st, p) {
   }
 }
 
-async function sweetOpenStream(st, epgId = null, trackActive = true) {
+async function sweetOpenStream(st, epgId = null, trackActive = true, isCurrent = () => true) {
   if (!st || !st.swId) throw new Error('SWEET.TV: chybí ID kanálu');
   if (trackActive) await sweetCloseActiveStream();
+  if (!isCurrent()) return null;
   const req = {
     without_auth: true,
     channel_id: Number(st.swId),
@@ -5737,6 +5741,10 @@ async function sweetOpenStream(st, epgId = null, trackActive = true) {
   if (epgId != null && epgId !== '') req.epg_id = Number(epgId);
   const body = await sweetAuthedCall('TvService/OpenStream.json', req);
   const parsed = parseSweetOpenStreamResponse(body);
+  if (!isCurrent()) {
+    if (trackActive && parsed.streamId !== sweetActiveStreamId) await sweetCloseStream(parsed.streamId);
+    return null;
+  }
   if (trackActive && parsed.streamId) {
     sweetActiveStreamId = parsed.streamId;
     sweetStartHeartbeat(parsed.streamId);
@@ -5991,7 +5999,6 @@ async function doSltvLogin(user, pass) {
   const list = await sltvLoadChannels();
   liveChannels.sltv = list;
   authMeta.sltv = { logged: true, updatedAt: Date.now() };
-  debugDump('epg-login', list);
   await storeSet('authMeta', authMeta);
   persistCache();
   closeLoginModal();
@@ -6044,19 +6051,21 @@ async function doSweetTvLogin(user, pass) {
 // presun do opraveneho Rust trezoru a fallback vycisti.
 async function migrateVault() {
   if (!invoke) return;
-  const keys = ['sltv.deviceId', 'sltv.devicePass', 'sltv.token', 'sltv.token_ts', 'sltv.username', 'sltv.password',
-    'oneplay.username', 'oneplay.password', 'oneplay.token', 'oneplay.token_ts', 'oneplay.profileId', 'oneplay.profileName'];
-  for (const k of keys) {
+  let keys;
+  try { keys = Object.keys(localStorage).filter((key) => key.startsWith(legacyVaultPrefix)); }
+  catch { return; }
+  for (const legacyKey of keys) {
+    const key = legacyKey.slice(legacyVaultPrefix.length);
     try {
-      const existing = await invoke('vault_get', { key: k }).catch(() => null);
-      if (existing !== null && existing !== undefined) continue;
-      const legacy = localStorage.getItem('tvklient.vault.' + k);
-      if (legacy !== null && legacy !== undefined) {
-        await invoke('vault_set', { key: k, value: legacy });
-        localStorage.removeItem('tvklient.vault.' + k);
-        log('trezor: premigrovano ' + k);
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy === null) continue;
+      const existing = await invoke('vault_get', { key });
+      if (existing === null || existing === undefined) {
+        await vaultSet(key, legacy);
       }
-    } catch (e) { log('trezor: migrace ' + k + ' selhala: ' + (e?.message || e)); }
+      localStorage.removeItem(legacyKey);
+      log('trezor: premigrovano ' + key);
+    } catch (e) { log('trezor: migrace ' + key + ' selhala: ' + (e?.message || e), 'WARN'); }
   }
 }
 
@@ -6123,27 +6132,22 @@ function persistCache() {
 // ---------- startovaci logika ----------
 let APP_BUILD = '?';
 async function restore() {
-  try {
-    if (invoke) {
-      const dbg = await invoke('vault_debug');
-      if (!dbg || dbg.write !== 'ok') toast('Diagnostika úložiště: ' + JSON.stringify(dbg), 12000);
-      else log('úložiště OK: ' + dbg.dir);
-      try {
-        const b = await invoke('app_build');
-        APP_BUILD = 'v' + b.version + ' #' + b.time;
-        log('build: ' + APP_BUILD);
-        const tag = document.getElementById('buildTag');
-        if (tag) tag.textContent = 'build ' + APP_BUILD;
-        const hv = document.getElementById('helpVer');
-        const hd = document.getElementById('helpDate');
-        if (hv) hv.innerHTML = '<b>TV Client</b> · v' + b.version;
-        if (hd && b.time) {
-          const d = new Date(Number(b.time) * 1000);
-          hd.textContent = isNaN(d.getTime()) ? ('Release: ' + b.time) : ('Release: ' + d.getDate() + '. ' + (d.getMonth() + 1) + '. ' + d.getFullYear());
-        }
-      } catch {}
-    }
-  } catch (e) { toast('Diagnostika úložiště selhala: ' + (e?.message || e), 12000); }
+  if (invoke) {
+    try {
+      const b = await invoke('app_build');
+      APP_BUILD = 'v' + b.version + ' #' + b.time;
+      log('build: ' + APP_BUILD);
+      const tag = document.getElementById('buildTag');
+      if (tag) tag.textContent = 'build ' + APP_BUILD;
+      const hv = document.getElementById('helpVer');
+      const hd = document.getElementById('helpDate');
+      if (hv) hv.innerHTML = '<b>TV Client</b> · v' + b.version;
+      if (hd && b.time) {
+        const d = new Date(Number(b.time) * 1000);
+        hd.textContent = isNaN(d.getTime()) ? ('Release: ' + b.time) : ('Release: ' + d.getDate() + '. ' + (d.getMonth() + 1) + '. ' + d.getFullYear());
+      }
+    } catch {}
+  }
   await storeInit();
   await migrateVault();
   curSrc = (await storeGet('source')) || 'sltv';
@@ -6249,7 +6253,7 @@ async function restore() {
     if (autoplayed || curSrc !== src) return;
     const st = currentStation();
     if (!st || (!st.streamUrl && !st.opId && !st.vfId && !st.swId)) return;
-    // Pauza: nic nepoustet ani nemazat — obraz pripravi finalni boot blok (jinak by zustal sum).
+    // Obnovená pauza čeká na uživatele bez otevírání streamu.
     if (paused) return;
     autoplayed = true;
     try { await applySelection(true); } catch {}
@@ -6271,13 +6275,11 @@ async function restore() {
         authMeta.sltv = { logged: true, updatedAt: Date.now() };
         log('SledováníTV: sezení obnoveno (' + list.length + ' stanic)');
       }
-      debugDump('epg-restore', list);
   } catch (e) {
     const msg = String(e?.message || e);
     // Kopii zahodit JEN pri dukazu neplatneho sezeni; vypadky site a chyby serveru (HTTP 5xx) ji nechavaji.
     const authDead = /bad login|not.?logged|\b401\b|\b403\b|neplatn|expir|pairing selhalo|device-login odm|Spárování odmítnuto|Obnovení sezení selhalo|Chybí spárování|prázdný/i.test(msg);
     if (!authDead) {
-      console.debug('[tv] tichá obnova selhala, zkouším uložená data:', msg);
       log('Server SledováníTV teď neodpovídá — zkouším uložená data.');
     } else {
       const wasLogged = !!(authMeta.sltv && authMeta.sltv.logged);
@@ -6288,7 +6290,6 @@ async function restore() {
       selIdx = 0;
       persistCache();
       await storeSet('authMeta', authMeta);
-      console.debug('[tv] sezení neplatné, kopie zahozena:', msg);
       log('Sezení SledováníTV neplatí — přihlas se prosím znovu.');
       if (wasLogged) toast('SledováníTV: sezení vypršelo — přihlas se prosím znovu.', 10000);
     }
@@ -6311,8 +6312,7 @@ async function restore() {
       try {
         const ok = await withConnecting('oneplay', oneplaySilentLogin);
         if (ok) log('Oneplay: sezení obnoveno');
-      } catch (e) {
-        console.debug('[tv] Oneplay silent login:', (e?.message || e));
+      } catch {
         log('Oneplay se tiše nepřihlásilo — zkus to prosím ručně tlačítkem Přihlásit.');
         authMeta.oneplay = null;
       }
@@ -6405,23 +6405,6 @@ async function restore() {
   const st = currentStation();
   const untouched = !autoplayed && selIdx === bootSelIdx && curSrc === bootSrc;
   if (untouched && st && (st.streamUrl || st.opId || st.vfId || st.swId) && !paused) applySelection(true); // tiche: watchdog to pri neuspechu zkusi znovu
-  else if (untouched && st?.streamUrl && paused) { video.src = st.streamUrl; video.classList.add('on'); syncStageVideo(); renderStage(); }
-  else if (untouched && paused && st && !st.streamUrl && ((st.opId && authMeta.oneplay && authMeta.oneplay.logged) || (st.vfId && authMeta.vodafone && authMeta.vodafone.logged) || (st.swId && authMeta.sweettv && authMeta.sweettv.logged) || (st.eid && authMeta.sltv && !authMeta.sltv.manual))) {
-    // Pauza bez URL (cache): dohledat URL a pripravit zmrazeny obraz, nehrat. Vsechny zdroje stejne.
-    video.classList.add('on'); syncStageVideo(); renderStage();
-    (async () => {
-      const url = await fetchStreamUrl(st);
-      if (url) {
-        if (st.vfId || (st.drm && window.dashjs)) {
-          await playStation(st, true);
-        } else {
-          video.src = url; video.classList.add('on'); syncStageVideo(); renderStage();
-        }
-        log('obraz připraven (pauza)');
-      } else log('obraz v pauze se nepodařilo připravit');
-    })().catch(() => {});
-  }
-  
   else if (!autoplayed) { wantPlay = false; renderIdle(); }
 
   if (!SRC_IDS.some((s) => authMeta[s])) {
@@ -6432,10 +6415,9 @@ async function restore() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistNow().catch(() => {}); });
 window.addEventListener('beforeunload', () => { try { persistNow(); } catch {} storeFlush(); });
 
-restoreWinGeometry().then(() => winInfoExfil()).catch(() => {});
+restoreWinGeometry().catch(() => {});
 watchWinState();
 renderAll(); // okamzity prvni render: zadne prazdne sekce pred siti
-winInfoExfil();
 restore().then(() => {
   log('tv-client spuštěn · zdroj ' + srcOf().name + (currentStation() ? '' : ' · bez přihlášení'));
 });

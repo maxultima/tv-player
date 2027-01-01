@@ -184,34 +184,6 @@ pub fn vault_get(app: AppHandle, key: String) -> Result<Option<String>, String> 
 }
 
 /// Smaze vsechny polozky se zadanym prefixem (napr. "sltv." pri odhlaseni zdroje).
-/// Diagnostika: kam se sahne pro data a jestli jde zapsat.
-#[tauri::command]
-pub fn vault_debug(app: AppHandle) -> Result<serde_json::Value, String> {
-    let mut out = serde_json::json!({});
-    match app.path().app_data_dir() {
-        Ok(d) => {
-            out["dir"] = serde_json::Value::String(d.to_string_lossy().into_owned());
-            let t = d.join("write-test.tmp");
-            out["write"] = serde_json::Value::String(match std::fs::write(&t, b"ok") {
-                Ok(_) => {
-                    let back = std::fs::read(&t).unwrap_or_default();
-                    let _ = std::fs::remove_file(&t);
-                    if back == b"ok" {
-                        "ok".to_string()
-                    } else {
-                        "read-mismatch".to_string()
-                    }
-                }
-                Err(e) => format!("ERR: {e}"),
-            });
-        }
-        Err(e) => {
-            out["dir_error"] = serde_json::Value::String(e.to_string());
-        }
-    }
-    Ok(out)
-}
-
 #[tauri::command]
 pub fn vault_clear(app: AppHandle, prefix: String) -> Result<u32, String> {
     let mut map = read_store(&app)?;
